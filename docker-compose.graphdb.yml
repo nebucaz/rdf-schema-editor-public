@@ -1,6 +1,6 @@
 services:
   graphdb:
-    image: ontotext/graphdb:latest
+    image: ontotext/graphdb:10.7.0
     container_name: graphdb
     ports:
       - "7201:7200"
