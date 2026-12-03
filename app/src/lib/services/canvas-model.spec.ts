@@ -1315,3 +1315,85 @@ describe('buildCanvasModel — instances view mode (data-catalog Story 005/006)'
 		]);
 	});
 });
+
+describe('severity on fields (ontologist STORY-497)', () => {
+	it('carries a warning or info of a shape onto the attribute, relation and concept fields, and nothing for a violation', () => {
+		const NS = 'http://e';
+		const schema = {
+			classes: [
+				{ iri: `${NS}#A`, label: 'A', comment: null, namespaceBaseIri: NS },
+				{ iri: `${NS}#B`, label: 'B', comment: null, namespaceBaseIri: NS }
+			],
+			datatypeProperties: [
+				{ iri: `${NS}#w`, label: 'w', domain: `${NS}#A`, range: 'http://www.w3.org/2001/XMLSchema#string', namespaceBaseIri: NS, required: false, repeatable: true, severity: 'warning' as const },
+				{ iri: `${NS}#v`, label: 'v', domain: `${NS}#A`, range: 'http://www.w3.org/2001/XMLSchema#string', namespaceBaseIri: NS, required: false, repeatable: true }
+			],
+			objectProperties: [
+				{ iri: `${NS}#r`, label: 'r', domain: `${NS}#A`, range: `${NS}#B`, namespaceBaseIri: NS, required: false, repeatable: true, relationKind: 'specific' as const, severity: 'info' as const }
+			],
+			conceptProperties: [
+				{ iri: `${NS}#c`, label: 'c', domain: `${NS}#A`, valueSchemeIri: `${NS}#S`, required: false, repeatable: true, severity: 'warning' as const, namespaceBaseIri: NS }
+			],
+			subClassOf: [],
+			individuals: [],
+			individualClassRelations: [],
+			individualIndividualRelations: []
+		};
+		const model = buildCanvasModel(schema as never);
+		const a = model.nodes.find((n) => n.iri === `${NS}#A`) as unknown as {
+			attributes: { name: string; severity?: string }[];
+			relationFields: { name: string; severity?: string }[];
+			conceptFields: { name: string; severity?: string }[];
+		};
+		expect(a.attributes.map((x) => [x.name, x.severity])).toEqual([['w', 'warning'], ['v', undefined]]);
+		expect(a.relationFields.map((x) => [x.name, x.severity])).toEqual([['r', 'info']]);
+		expect(a.conceptFields.map((x) => [x.name, x.severity])).toEqual([['c', 'warning']]);
+	});
+});
+
+describe('buildCanvasModel — owl:disjointWith (ontologist STORY-504)', () => {
+	it('lists the partner on both classes though only one triple is stored, and stays absent otherwise', () => {
+		const cat = classIri('Cat');
+		const dog = classIri('Dog');
+		const fish = classIri('Fish');
+		const schema = emptySchema({
+			classes: [fetchedClass(cat, 'Cat'), fetchedClass(dog, 'Dog'), fetchedClass(fish, 'Fish')],
+			disjointWith: [{ a: cat, b: dog, namespaceBaseIri: NS }]
+		});
+		const nodes = buildCanvasModel(schema).nodes.filter((n) => n.kind === 'entity');
+		const byIri = (iri: string) => nodes.find((n) => n.iri === iri)!;
+		expect(byIri(cat).disjointWith).toEqual([{ iri: dog, name: 'Dog' }]);
+		expect(byIri(dog).disjointWith).toEqual([{ iri: cat, name: 'Cat' }]);
+		expect(byIri(fish).disjointWith).toBeUndefined();
+	});
+
+	it('keeps a partner that is not a local class, labelled by its local name', () => {
+		const cat = classIri('Cat');
+		const schema = emptySchema({
+			classes: [fetchedClass(cat, 'Cat')],
+			disjointWith: [{ a: cat, b: 'http://xmlns.com/foaf/0.1/Person', namespaceBaseIri: NS }]
+		});
+		const node = buildCanvasModel(schema).nodes.find((n) => n.kind === 'entity' && n.iri === cat)!;
+		expect(node.kind === 'entity' && node.disjointWith).toEqual([{ iri: 'http://xmlns.com/foaf/0.1/Person', name: 'Person' }]);
+	});
+});
+
+describe('sh:order hints (ontologist STORY-508)', () => {
+	const mk = (iri: string, label: string, order?: number) => ({
+		iri: `http://x/${iri}`, label, domain: 'http://x/C', range: 'http://www.w3.org/2001/XMLSchema#string',
+		required: false, repeatable: true, ...(order !== undefined ? { order } : {})
+	});
+	const model = (props: ReturnType<typeof mk>[]) =>
+		(buildCanvasModel({
+			classes: [{ iri: 'http://x/C', label: 'C' }],
+			datatypeProperties: props, objectProperties: [], shapes: [], subClassOf: [], individuals: []
+		} as never).nodes[0] as unknown as { attributes: { name: string }[] }).attributes.map((a) => a.name);
+
+	it('sorts attributes by sh:order, ties by label, unordered after in their own order', () => {
+		expect(model([mk('z', 'z'), mk('b', 'b', 2), mk('a', 'a', 2), mk('c', 'c', 1)])).toEqual(['c', 'a', 'b', 'z']);
+	});
+
+	it('leaves attributes without hints in their order', () => {
+		expect(model([mk('b', 'b'), mk('a', 'a')])).toEqual(['b', 'a']);
+	});
+});

@@ -210,3 +210,80 @@ func TestTheLastRunIsStoredAndReadBack(t *testing.T) {
 		t.Error("no run reported present")
 	}
 }
+
+func TestSeverityIsStoredOnlyWhenNotViolationAndReadBack(t *testing.T) {
+	g := &fakeGraph{}
+	plain, warn := sample(), sample()
+	warn.ID = "bbbbbbbbbbbbbbbb"
+	warn.Severity = validation.SeverityWarning
+	if err := NewStore(g, base).BulkCreate(context.Background(), []Issue{plain, warn}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(g.updates[0], "#severity>"); got != 1 {
+		t.Errorf("severity triples = %d, want 1 (a violation stores none):\n%s", got, g.updates[0])
+	}
+	b := map[string]graphdb.Binding{"severity": {Value: "info"}}
+	if got := fromBinding(b); got.Severity != "info" {
+		t.Errorf("severity not read back: %+v", got)
+	}
+}
+
+func TestFindingsAndTheirRuleIdsAreStoredAndReadBack(t *testing.T) {
+	g := &fakeGraph{}
+	s := NewStore(g, base)
+	i := sample()
+	i.Findings = []FindingSnapshot{
+		{ID: "1111111111111111", RuleId: "R1", Path: base + "#p", Constraint: "minLength", Message: "a"},
+		{ID: "2222222222222222", RuleId: "R2", Path: base + "#p", Constraint: "pattern", Message: "b"},
+		{ID: "3333333333333333", RuleId: "R1", Path: base + "#p", Constraint: "sparql", Message: "c"},
+	}
+	i.NewFindings = true
+	if err := s.Create(context.Background(), i); err != nil {
+		t.Fatal(err)
+	}
+	u := g.updates[0]
+	if strings.Count(u, "#ruleIdAny>") != 2 || !strings.Contains(u, "#findings>") || !strings.Contains(u, `#newFindings> "true"`) {
+		t.Errorf("update lacks the findings or one rule id per rule:\n%s", u)
+	}
+	// read back: the findings literal comes back as the same list
+	_, raw, _ := strings.Cut(u, "#findings> ")
+	raw, _, _ = strings.Cut(raw, ` ; `)
+	raw = strings.ReplaceAll(strings.Trim(raw, `"`), `\"`, `"`)
+	g.bindings = []map[string]graphdb.Binding{{"id": {Value: i.ID}, "findings": {Value: raw}, "newFindings": {Value: "true"}}}
+	got, ok, err := s.Get(context.Background(), i.ID)
+	if err != nil || !ok || len(got.Findings) != 3 || got.Findings[1].RuleId != "R2" || !got.NewFindings {
+		t.Fatalf("Get = %+v ok=%v err=%v", got, ok, err)
+	}
+}
+
+func TestAnIssueWithoutAFindingsSnapshotStandsForItsOwnFinding(t *testing.T) {
+	i := sample()
+	fs := FindingsOf(i)
+	if len(fs) != 1 || fs[0].ID != i.ID || fs[0].RuleId != i.RuleId {
+		t.Errorf("FindingsOf = %+v", fs)
+	}
+}
+
+func TestDeleteRemovesTheNodeAndTheTicketLinkButNotTheTicketNode(t *testing.T) {
+	g := &fakeGraph{}
+	if err := NewStore(g, base).Delete(context.Background(), []string{validID}); err != nil {
+		t.Fatal(err)
+	}
+	u := g.updates[0]
+	if !strings.Contains(u, "#ticketOf> <"+base+"/issues#"+validID+">") || !strings.Contains(u, "<"+base+"/issues#"+validID+"> ?p ?o") {
+		t.Errorf("delete update:\n%s", u)
+	}
+	if err := NewStore(g, base).Delete(context.Background(), []string{"bad id"}); !IsInputError(err) {
+		t.Errorf("unsafe id err = %v", err)
+	}
+}
+
+func TestTheRuleFilterMatchesAnyRuleOfTheIssue(t *testing.T) {
+	g := &fakeGraph{}
+	if _, err := NewStore(g, base).List(context.Background(), Filter{RuleID: "R2"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := g.queries[0]; !strings.Contains(q, "#ruleIdAny>") || !strings.Contains(q, "UNION") {
+		t.Errorf("rule filter:\n%s", q)
+	}
+}

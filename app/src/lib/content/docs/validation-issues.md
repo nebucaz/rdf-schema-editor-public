@@ -1,8 +1,10 @@
 # Validation Issues
 
-Every validation finding has a stable **finding id** and one persistent **issue**. Issues survive reloads, can be
-assigned and linked to a ticket in a workflow tool, and are listed on the dedicated **Issues** page
-(`/issues`, the **Issues** tab in the navigation strip).
+Every validation finding has a stable **finding id**. The persistent **issue** is **one per identity**: all findings
+of an identity, whatever their rule, property or constraint, are listed on its one issue, so one person gets one issue
+and one ticket for what can often be fixed with one edit. Issues survive reloads, can be assigned and linked to a
+ticket in a workflow tool, and are listed on the dedicated **Issues** page (`/issues`, the **Issues** tab in the
+navigation strip).
 
 ## Finding id and lifecycle
 
@@ -10,12 +12,17 @@ The finding id is a short hash of the identity, its type, the shape (or rule id)
 offending value and the message are not part of it, so the same defect keeps its id across runs and edits of the
 wording. Each **Run Validation** reconciles the issues with the findings:
 
-- A finding without an issue gets one: **open**, tagged "new issue created" on that run only.
-- An issue whose finding is gone becomes **resolved** by `system` (auto-resolved). If that finding comes back the
-  issue is **re-opened**.
-- **wontfix** and issues a person resolved are never changed by a run, whether the finding stays or returns.
-- An issue whose rule or shape could not be checked in the run (see the not-checked banner) is never auto-resolved.
-- Each run refreshes the finding text on the issue (label, message, value); status, assignee, note and ticket stay.
+- An identity with findings but no issue gets one: **open**, tagged "new issue created" on that run only. Later
+  findings of the same identity join that issue.
+- An issue whose findings are all gone becomes **resolved** by `system` (auto-resolved); while one is left it stays
+  open and just lists fewer. If a finding comes back the issue is **re-opened**.
+- **wontfix** is never changed by a run. An issue a person resolved stays resolved while its findings stay, but is
+  **re-opened** (marked "new findings") when a finding it did not list before appears.
+- A finding whose rule or shape could not be checked in the run (see the not-checked banner) stays on its issue, which is never
+  auto-resolved because of it.
+- Each run refreshes the findings listed on the issue (label, messages, values); status, assignee, note and ticket stay.
+- Issues created before this rule, one per finding, are merged into one per identity on the first run: the most
+  advanced status wins, every ticket and note is kept.
 
 ## The Issues page
 
@@ -43,6 +50,8 @@ Nothing is created by itself: a person starts every ticket.
   first and lists, per issue, whether a ticket would be created, a follow-up opened, the issue skipped or blocked.
   Only after you confirm does it create, and never more than the per-run cap; the rest is shown as deferred and
   can be created in a later run.
+  Issues whose finding is only a warning or an info (`sh:severity`) are left out by default; the dialog says how many
+  and offers **Include warnings and infos**. A ticket for one issue can always be created by hand.
 - **A lost answer is safe.** Each ticket is looked up by its finding id before it is created, so a retry after a
   failed response never makes a second ticket.
 

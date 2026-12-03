@@ -149,12 +149,12 @@ func TestSyncOffQueuesNoPushesButExplicitPushStillWorks(t *testing.T) {
 	}
 
 	// the reconcile does not queue either
-	i := sample()
+	i := perIndividual(sample())
 	i.Status, i.ResolvedBy = StatusResolved, SystemUser
 	_ = i.AddTicket(Ticket{CorrelationID: i.ID, Number: "INC1", State: "2"})
 	i.SyncState = SyncSynced
 	repo := newMemRepo(i)
-	if _, err := Reconcile(context.Background(), repo, []validation.Violation{viol(i.ID)}, nil, "u", "U", t2, WithoutPush()); err != nil {
+	if _, err := Reconcile(context.Background(), repo, []validation.Violation{violFor("ffffffffffffffff", i.IndividualIri)}, nil, "u", "U", t2, WithoutPush()); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.byID[i.ID]; got.Status != StatusOpen || got.SyncState != SyncSynced {

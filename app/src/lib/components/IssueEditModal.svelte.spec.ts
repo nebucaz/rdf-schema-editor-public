@@ -27,7 +27,9 @@ const issue: Issue = {
 	updatedByName: '',
 	updatedAt: '',
 	lastSeenAt: '',
-	tickets: [],
+	findings: [],
+		newFindings: false,
+		tickets: [],
 	serviceNowAssignee: '',
 	serviceNowGroup: '',
 	syncState: 'none',
@@ -233,3 +235,24 @@ describe('IssueEditModal ticket section (STORY-403)', () => {
 	});
 });
 
+
+describe('IssueEditModal findings (spec/issue-per-identity)', () => {
+	afterEach(cleanup);
+
+	it('lists every finding of the individual on the one issue', () => {
+		const many: Issue = {
+			...issue,
+			findings: [
+				{ id: 'a', typeIri: '', ruleId: 'AC-TECHID-EXIST', shapeIri: '', path: '', constraint: 'minLength', message: 'Technische ID fehlt.', qualityDimension: '' },
+				{ id: 'b', typeIri: '', ruleId: 'AC-TECHID-FORMAT', shapeIri: '', path: '', constraint: 'pattern', message: 'Technische ID ist nicht numerisch.', qualityDimension: '' }
+			],
+			newFindings: true
+		};
+		mount({ issue: many });
+		const list = screen.getByLabelText('Findings');
+		expect(list.textContent).toContain('AC-TECHID-EXIST');
+		expect(list.textContent).toContain('Technische ID ist nicht numerisch.');
+		expect(screen.getByText(/2 findings/)).toBeTruthy();
+		expect(screen.getByText(/re-opened/)).toBeTruthy();
+	});
+});

@@ -126,7 +126,22 @@
 			void save();
 		}}
 	>
-		<p class="summary"><strong>{issue.individualLabel || issue.individualIri}</strong> — {issue.message}</p>
+		<p class="summary"><strong>{issue.individualLabel || issue.individualIri}</strong> — {issue.findings.length || 1} finding{issue.findings.length > 1 ? 's' : ''}</p>
+		{#if issue.newFindings}
+			<p class="hint">A finding appeared after this issue was resolved, so it was re-opened.</p>
+		{/if}
+		<ul class="findings-list" aria-label="Findings">
+			{#each issue.findings as finding (finding.id)}
+				<li>
+					<span class="rule">{finding.ruleId}</span>
+					{#if finding.severity}<span class="severity-chip severity-{finding.severity}">{finding.severity === 'warning' ? 'Warning' : 'Info'}</span>{/if}
+					{finding.message}
+					{#if finding.value !== undefined}<span class="finding-value">"{finding.value}"</span>{/if}
+				</li>
+			{:else}
+				<li>{issue.message}</li>
+			{/each}
+		</ul>
 
 		<label>
 			Status
@@ -241,6 +256,25 @@
 		background: var(--color-bg);
 		color: var(--color-text);
 		font: inherit;
+	}
+
+	.findings-list {
+		margin: 0;
+		padding-left: 1.1rem;
+		font-size: 0.85rem;
+		color: var(--color-text);
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+	}
+
+	.findings-list .rule {
+		font-weight: 600;
+		margin-right: 0.35rem;
+	}
+
+	.finding-value {
+		color: var(--color-text-muted);
 	}
 
 	.summary {

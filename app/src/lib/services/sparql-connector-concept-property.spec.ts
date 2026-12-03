@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SparqlConnector } from './sparql-connector';
 import { namespaceGraphs } from '#lib/config.js';
-import { CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI, nodeShapeIri, propertyIri, SKOS } from '#lib/utils/iri.js';
+import { CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI, nodeShapeIri, propertyIri, propertyShapeIri, SKOS } from '#lib/utils/iri.js';
 import { buildSchemeConstraintMessage, buildSchemeConstraintSelect } from './concept-property';
 
 const NS = 'http://example.org/ns';
@@ -38,6 +38,7 @@ function mockFetch(overrides: Partial<World> = {}) {
 		const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
 		const rows = (bindings: unknown[]) => json({ head: { vars: [] }, results: { bindings } });
 		if (q.includes('SELECT ?g WHERE')) return rows([{ g: { value: graphs.schema } }]);
+		if (q.includes('SELECT ?severity')) return rows([]);
 		if (q.includes('vocabularyNamespace')) return rows(world.vocabulary ? [{ ns: { value: world.vocabulary } }] : []);
 		if (q.includes(`<${SKOS.ConceptScheme}>`) && q.includes('SELECT')) {
 			const hit = Object.entries(world.schemes).find(([iri]) => q.includes(`<${iri}>`));
@@ -69,7 +70,7 @@ describe('insertConceptProperty (STORY-435)', () => {
 		expect(u).toContain('rdfs:label "lifecycleStage"');
 		expect(u).not.toContain('rdfs:range');
 		expect(u).not.toContain('sh:class');
-		expect(u).toContain(`<${shape}> sh:property [`);
+		expect(u).toContain(`<${shape}> sh:property <${propertyShapeIri(device, prop, graphs.shapes)}>`);
 		expect(u).toContain(`sh:path <${prop}>`);
 		expect(u).toContain('sh:name "lifecycleStage"');
 		expect(u).toContain('sh:minCount 1');

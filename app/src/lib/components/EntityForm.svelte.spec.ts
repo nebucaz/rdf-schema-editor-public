@@ -164,3 +164,60 @@ describe('EntityForm — gate findings of the class (ontology-pipeline STORY-327
 		expect(screen.queryByLabelText('Gate findings')).toBeNull();
 	});
 });
+
+describe('EntityForm — disjoint classes (ontologist STORY-504)', () => {
+	const cat: NameableEntity = { iri: `${CORE}#Cat`, label: 'Cat', kind: 'class' };
+	const dog: NameableEntity = { iri: `${CORE}#Dog`, label: 'Dog', kind: 'class' };
+	const fish: NameableEntity = { iri: `${ARO}#Fish`, label: 'Fish', kind: 'class' };
+
+	function edit(over: Record<string, unknown> = {}) {
+		const props = {
+			mode: 'edit' as const,
+			iri: cat.iri,
+			initialName: 'Cat',
+			submitLabel: 'Save',
+			namespaceOptions,
+			disjointWith: [{ iri: dog.iri, name: 'Dog' }],
+			disjointCandidates: [cat, dog, fish],
+			onAddDisjoint: vi.fn().mockResolvedValue(undefined),
+			onRemoveDisjoint: vi.fn().mockResolvedValue(undefined),
+			onSubmit: vi.fn().mockResolvedValue(undefined),
+			onCancel: vi.fn(),
+			...over
+		};
+		render(EntityForm, { props });
+		return props;
+	}
+	const addInput = () => screen.getByPlaceholderText('Add a disjoint class') as HTMLInputElement;
+
+	it('shows the declared partners and removes one immediately', async () => {
+		const props = edit();
+		expect(screen.getByText('Dog')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove disjoint Dog' }));
+		expect(props.onRemoveDisjoint).toHaveBeenCalledWith(dog.iri);
+		expect(screen.queryByText('Dog')).toBeNull();
+	});
+
+	it('offers other classes only, across namespaces, and adds the picked one immediately', async () => {
+		const props = edit();
+		await fireEvent.input(addInput(), { target: { value: 'i' } });
+		const options = within(screen.getByRole('listbox', { name: 'Disjoint class suggestions' })).getAllByRole('option');
+		// Cat (itself) and Dog (already declared) are left out
+		expect(options.map((o) => o.textContent)).toEqual([expect.stringContaining('Fish')]);
+		await fireEvent.click(options[0]);
+		expect(props.onAddDisjoint).toHaveBeenCalledWith(fish.iri);
+		expect(screen.getByRole('button', { name: 'Remove disjoint Fish' })).toBeTruthy();
+	});
+
+	it('shows an error and keeps the list when the write fails', async () => {
+		edit({ onRemoveDisjoint: vi.fn().mockRejectedValue(new Error('boom')) });
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove disjoint Dog' }));
+		expect(await screen.findByText('boom')).toBeTruthy();
+		expect(screen.getByText('Dog')).toBeTruthy();
+	});
+
+	it('is hidden in create mode and without handlers', () => {
+		setup();
+		expect(screen.queryByPlaceholderText('Add a disjoint class')).toBeNull();
+	});
+});

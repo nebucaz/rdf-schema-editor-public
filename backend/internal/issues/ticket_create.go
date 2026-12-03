@@ -192,7 +192,12 @@ func TicketHeadline(i Issue) string {
 	if who == "" {
 		who = i.IndividualIri
 	}
-	return "[" + i.RuleId + "] " + who
+	rules := ruleIDs(i)
+	head := i.RuleId
+	if len(rules) > 1 {
+		head = strings.Join(rules, ", ")
+	}
+	return "[" + head + "] " + who
 }
 
 func (s *Service) adoptOrCreate(ctx context.Context, i Issue, plan ticketPlan, routing TicketRouting) (Ticket, error) {

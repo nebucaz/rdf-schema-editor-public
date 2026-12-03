@@ -78,10 +78,10 @@ describe('reportToCsv', () => {
 		const rows = parseCsv(
 			reportToCsv(input({ notChecked: [{ shapeIri: 'http://ns#S2', ruleId: 'R-9', construct: 'sh:in', reason: 'not supported' }] }))
 		);
-		expect(rows[0]).toEqual(['kind', 'identity', 'label', 'type', 'rule', 'dimension', 'path', 'constraint', 'value', 'message', 'shape', 'findingId', 'issueStatus', 'assignee', 'issueId', 'externalUrl']);
+		expect(rows[0]).toEqual(['kind', 'identity', 'label', 'type', 'rule', 'dimension', 'severity', 'path', 'constraint', 'value', 'message', 'shape', 'findingId', 'issueStatus', 'assignee', 'issueId', 'externalUrl']);
 		expect(rows).toHaveLength(3);
-		expect(rows[1]).toEqual(['finding', 'http://ns#a', 'Anna', 'http://ns#Person', 'R-1', 'Format', 'http://ns#name', 'pattern', '', 'm', 'http://ns#S', 'abcdefghijklmnop', '', '', '', '']);
-		expect(rows[2]).toEqual(['notChecked', '', '', '', 'R-9', '', '', 'sh:in', '', 'not supported', 'http://ns#S2', '', '', '', '', '']);
+		expect(rows[1]).toEqual(['finding', 'http://ns#a', 'Anna', 'http://ns#Person', 'R-1', 'Format', 'violation', 'http://ns#name', 'pattern', '', 'm', 'http://ns#S', 'abcdefghijklmnop', '', '', '', '']);
+		expect(rows[2]).toEqual(['notChecked', '', '', '', 'R-9', '', '', '', 'sh:in', '', 'not supported', 'http://ns#S2', '', '', '', '', '']);
 	});
 
 	it('starts with the BOM and uses CRLF', () => {
@@ -93,14 +93,14 @@ describe('reportToCsv', () => {
 	it('neutralises values that spreadsheets would run as formulas', () => {
 		for (const value of ['=1+1', '+cmd', '-x', '@SUM(A1)']) {
 			const rows = parseCsv(reportToCsv(input({ findings: [finding({ value })] })));
-			expect(rows[1][8]).toBe(`'${value}`);
+			expect(rows[1][9]).toBe(`'${value}`);
 		}
 	});
 
 	it('keeps a whitespace-only value and writes no value for an empty one', () => {
 		const rows = parseCsv(reportToCsv(input({ findings: [finding({ value: '  ' }), finding({ value: '' })] })));
-		expect(rows[1][8]).toBe('  ');
-		expect(rows[2][8]).toBe('');
+		expect(rows[1][9]).toBe('  ');
+		expect(rows[2][9]).toBe('');
 	});
 
 	it('is flat whatever the view', () => {
@@ -118,9 +118,9 @@ describe('reportToJson', () => {
 			generatedAt: '2026-11-13T09:30:00.000Z',
 			appVersion: '1.4.0',
 			view: 'rule',
-			counts: { findings: 2, identities: 2 },
+			counts: { findings: 2, identities: 2, bySeverity: { violation: 2, warning: 0, info: 0 } },
 			filter: { hiddenNamespaces: ['http://other'] },
-			violations: findings,
+			violations: findings.map((f) => ({ ...f, severity: 'violation' })),
 			notChecked: nc
 		});
 		expect(parsed.violations[0].value).toBe('');
@@ -248,5 +248,28 @@ describe('exports with issues (STORY-387)', () => {
 
 	it('exports without issues keep empty issue cells', () => {
 		expect(reportToMarkdown(input())).toContain('| Status | Assignee |');
+	});
+});
+
+describe('severity in the exports (ontologist STORY-496)', () => {
+	const findings = [finding(), finding({ id: 'bbbbbbbbbbbbbbbb', individualIri: 'http://ns#b', severity: 'warning' }), finding({ id: 'cccccccccccccccc', individualIri: 'http://ns#c', severity: 'info' })];
+
+	it('CSV has a severity column that says violation when the field is absent', () => {
+		const rows = parseCsv(reportToCsv(input({ findings })));
+		const col = rows[0].indexOf('severity');
+		expect(col).toBeGreaterThan(0);
+		expect(rows.slice(1).map((r) => r[col])).toEqual(['violation', 'warning', 'info']);
+	});
+
+	it('JSON carries severity on each finding and counts per level', () => {
+		const parsed = JSON.parse(reportToJson(input({ findings })));
+		expect(parsed.violations.map((v: { severity: string }) => v.severity)).toEqual(['violation', 'warning', 'info']);
+		expect(parsed.counts.bySeverity).toEqual({ violation: 1, warning: 1, info: 1 });
+	});
+
+	it('Markdown has a severity column and a summary line', () => {
+		const md = reportToMarkdown(input({ findings, view: 'none' }));
+		expect(md).toContain('| Severity |');
+		expect(md).toContain('- Severity: 1 violation, 1 warning, 1 info');
 	});
 });

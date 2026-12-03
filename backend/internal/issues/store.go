@@ -62,6 +62,15 @@ type Issue struct {
 	IndividualLabel  string `json:"individualLabel"`
 	Message          string `json:"message"`
 	QualityDimension string `json:"qualityDimension"`
+	// Severity is the finding's `warning` or `info`; empty (omitted) is Violation. A snapshot field like Message: it is
+	// refreshed by the reconcile and is not part of the finding id.
+	Severity string `json:"severity,omitempty"`
+	// Findings lists every finding of the individual as of the latest run; the fields above describe the first
+	// (most severe) one. An issue is one per individual (spec/issue-per-identity), its id the validation.IssueID.
+	Findings []FindingSnapshot `json:"findings"`
+	// NewFindings says a finding appeared on an issue that a user had resolved, which re-opened it; the next
+	// change a user makes clears it.
+	NewFindings bool `json:"newFindings"`
 	// Value is the finding's offending value (see validation.Violation.Value); nil when it has none.
 	Value          *string `json:"value,omitempty"`
 	Status         string  `json:"status"`
@@ -202,6 +211,24 @@ func Validate(i Issue) error {
 			what string
 		}{*i.Value, maxSnapshot, "value"})
 	}
+	if len(i.Findings) > maxFindings {
+		return inputErrorf("Too many findings on one issue")
+	}
+	for _, f := range i.Findings {
+		for _, v := range []string{f.Message, f.RuleId, f.QualityDimension, f.Constraint} {
+			if len(v) > maxSnapshot {
+				return inputErrorf("A finding field is too long")
+			}
+		}
+		for _, iri := range []string{f.TypeIri, f.ShapeIri, f.Path} {
+			if iri != "" && !sparqlsafe.SafeIRI(iri) {
+				return inputErrorf("Invalid IRI in issue")
+			}
+		}
+		if f.Value != nil && len(*f.Value) > maxSnapshot {
+			return inputErrorf("A finding value is too long")
+		}
+	}
 	for _, l := range limits {
 		if len(l.v) > l.max {
 			return inputErrorf("The %s is too long", l.what)
@@ -232,6 +259,7 @@ func (s *Store) triples(i Issue) string {
 	add("individualLabel", i.IndividualLabel)
 	add("message", i.Message)
 	add("qualityDimension", i.QualityDimension)
+	add("severity", i.Severity)
 	if i.Value != nil { // "" is a real value
 		parts = append(parts, s.p("value")+" "+lit(*i.Value))
 	}
@@ -257,6 +285,16 @@ func (s *Store) triples(i Issue) string {
 	add("serviceNowResolution", i.ServiceNowResolution)
 	if i.FollowUpNeeded {
 		parts = append(parts, s.p("followUpNeeded")+` "true"`)
+	}
+	if i.NewFindings {
+		parts = append(parts, s.p("newFindings")+` "true"`)
+	}
+	if len(i.Findings) > 0 {
+		raw, _ := json.Marshal(i.Findings)
+		parts = append(parts, s.p("findings")+" "+lit(string(raw)))
+	}
+	for _, rule := range ruleIDs(i) {
+		parts = append(parts, s.p("ruleIdAny")+" "+lit(rule))
 	}
 	return s.nodeIRI(i.ID) + " " + strings.Join(parts, " ; ") + " ." + s.ticketTriples(i)
 }
@@ -337,6 +375,27 @@ func (s *Store) Update(ctx context.Context, is ...Issue) error {
 	return nil
 }
 
+// Delete removes the nodes of the given issues and the link from their ticket nodes (a ticket node that moved to
+// another issue keeps that issue's link).
+func (s *Store) Delete(ctx context.Context, ids []string) error {
+	for start := 0; start < len(ids); start += batch {
+		end := min(start+batch, len(ids))
+		var ops []string
+		for _, id := range ids[start:end] {
+			if !ValidID(id) {
+				return inputErrorf("Invalid issue id")
+			}
+			ops = append(ops,
+				fmt.Sprintf("DELETE WHERE { GRAPH <%s> { ?t %s %s } }", s.g, s.p("ticketOf"), s.nodeIRI(id)),
+				fmt.Sprintf("DELETE WHERE { GRAPH <%s> { %s ?p ?o } }", s.g, s.nodeIRI(id)))
+		}
+		if err := s.graph.Update(ctx, strings.Join(ops, " ;\n")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Touch refreshes `lastSeenAt` of the given issues in one update per batch.
 func (s *Store) Touch(ctx context.Context, ids []string, at string) error {
 	for start := 0; start < len(ids); start += batch {
@@ -363,7 +422,7 @@ func (i *Issue) stringFields() map[string]*string {
 	return map[string]*string{
 		"id": &i.ID, "individualIri": &i.IndividualIri, "typeIri": &i.TypeIri, "ruleId": &i.RuleId, "shapeIri": &i.ShapeIri,
 		"path": &i.Path, "constraint": &i.Constraint, "individualLabel": &i.IndividualLabel, "message": &i.Message,
-		"qualityDimension": &i.QualityDimension, "status": &i.Status, "resolvedBy": &i.ResolvedBy, "assignee": &i.Assignee,
+		"qualityDimension": &i.QualityDimension, "severity": &i.Severity, "status": &i.Status, "resolvedBy": &i.ResolvedBy, "assignee": &i.Assignee,
 		"assigneeName": &i.AssigneeName, "note": &i.Note, "externalSystem": &i.ExternalSystem, "externalId": &i.ExternalID,
 		"createdAt": &i.CreatedAt, "updatedBy": &i.UpdatedBy, "updatedByName": &i.UpdatedByName, "updatedAt": &i.UpdatedAt,
 		"lastSeenAt": &i.LastSeenAt, "serviceNowAssignee": &i.ServiceNowAssignee, "serviceNowGroup": &i.ServiceNowGroup,
@@ -375,12 +434,12 @@ func (i *Issue) stringFields() map[string]*string {
 var selectVars = []struct{ v, pred string }{
 	{"individualIri", "individualIri"}, {"typeIri", "typeIri"}, {"ruleId", "ruleId"}, {"shapeIri", "shapeIri"}, {"path", "path"},
 	{"constraint", "constraint"}, {"individualLabel", "individualLabel"}, {"message", "message"},
-	{"qualityDimension", "qualityDimension"}, {"value", "value"}, {"status", "status"}, {"resolvedBy", "resolvedBy"}, {"assignee", "assignee"},
+	{"qualityDimension", "qualityDimension"}, {"severity", "severity"}, {"value", "value"}, {"status", "status"}, {"resolvedBy", "resolvedBy"}, {"assignee", "assignee"},
 	{"assigneeName", "assigneeName"}, {"note", "note"}, {"externalSystem", "externalSystem"}, {"externalId", "externalId"},
 	{"createdAt", "createdAt"}, {"updatedBy", "updatedBy"}, {"updatedByName", "updatedByName"}, {"updatedAt", "updatedAt"},
 	{"lastSeenAt", "lastSeenAt"}, {"serviceNowAssignee", "serviceNowAssignee"}, {"serviceNowGroup", "serviceNowGroup"},
 	{"syncState", "syncState"}, {"lastSyncedAt", "lastSyncedAt"}, {"lastError", "lastError"},
-	{"serviceNowResolution", "serviceNowResolution"}, {"followUpNeeded", "followUpNeeded"},
+	{"serviceNowResolution", "serviceNowResolution"}, {"followUpNeeded", "followUpNeeded"}, {"findings", "findings"}, {"newFindings", "newFindings"},
 }
 
 func (s *Store) selectClause(idPattern string) string {
@@ -406,6 +465,13 @@ func fromBinding(b map[string]graphdb.Binding) Issue {
 		i.Value = &val
 	}
 	i.FollowUpNeeded = b["followUpNeeded"].Value == "true"
+	i.NewFindings = b["newFindings"].Value == "true"
+	if raw := b["findings"].Value; raw != "" {
+		_ = json.Unmarshal([]byte(raw), &i.Findings) // an unreadable snapshot falls back to the headline fields
+	}
+	if i.Findings == nil {
+		i.Findings = []FindingSnapshot{}
+	}
 	if i.SyncState == "" {
 		i.SyncState = SyncNone
 	}
@@ -556,7 +622,7 @@ func (s *Store) filters(f Filter) ([]string, error) {
 		if len(f.RuleID) > maxSnapshot {
 			return nil, inputErrorf("Invalid rule id")
 		}
-		eq("ruleId", f.RuleID)
+		out = append(out, "{ ?i "+s.p("ruleIdAny")+" "+lit(f.RuleID)+" } UNION { ?i "+s.p("ruleId")+" "+lit(f.RuleID)+" }")
 	}
 	if f.IndividualIri != "" {
 		if !sparqlsafe.SafeIRI(f.IndividualIri) {

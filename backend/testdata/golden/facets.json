@@ -1,0 +1,641 @@
+{
+  "in": [
+    {
+      "name": "same plain string",
+      "allowed": [
+        {
+          "value": "open"
+        }
+      ],
+      "value": {
+        "value": "open"
+      },
+      "listed": true
+    },
+    {
+      "name": "other string",
+      "allowed": [
+        {
+          "value": "open"
+        }
+      ],
+      "value": {
+        "value": "stuck"
+      },
+      "listed": false
+    },
+    {
+      "name": "string is not the integer",
+      "allowed": [
+        {
+          "value": "7",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer"
+        }
+      ],
+      "value": {
+        "value": "7"
+      },
+      "listed": false
+    },
+    {
+      "name": "same integer",
+      "allowed": [
+        {
+          "value": "7",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer"
+        }
+      ],
+      "value": {
+        "value": "7",
+        "datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "listed": true
+    },
+    {
+      "name": "typed string equals plain string",
+      "allowed": [
+        {
+          "value": "a"
+        }
+      ],
+      "value": {
+        "value": "a",
+        "datatype": "http://www.w3.org/2001/XMLSchema#string"
+      },
+      "listed": true
+    },
+    {
+      "name": "language tag is a different term",
+      "allowed": [
+        {
+          "value": "open"
+        }
+      ],
+      "value": {
+        "value": "open",
+        "lang": "en"
+      },
+      "listed": false
+    },
+    {
+      "name": "language tags compare case-insensitively",
+      "allowed": [
+        {
+          "value": "open",
+          "lang": "en-US"
+        }
+      ],
+      "value": {
+        "value": "open",
+        "lang": "en-us"
+      },
+      "listed": true
+    },
+    {
+      "name": "iri in list",
+      "allowed": [
+        {
+          "iri": true,
+          "value": "http://ns#Red"
+        }
+      ],
+      "value": {
+        "iri": true,
+        "value": "http://ns#Red"
+      },
+      "listed": true
+    },
+    {
+      "name": "iri text is not a literal",
+      "allowed": [
+        {
+          "value": "http://ns#Red"
+        }
+      ],
+      "value": {
+        "iri": true,
+        "value": "http://ns#Red"
+      },
+      "listed": false
+    }
+  ],
+  "nodeKind": [
+    {
+      "name": "IRI with iri",
+      "kind": "IRI",
+      "value": "iri",
+      "accepted": true
+    },
+    {
+      "name": "IRI with literal",
+      "kind": "IRI",
+      "value": "literal",
+      "accepted": false
+    },
+    {
+      "name": "IRI with blank",
+      "kind": "IRI",
+      "value": "blank",
+      "accepted": false
+    },
+    {
+      "name": "Literal with iri",
+      "kind": "Literal",
+      "value": "iri",
+      "accepted": false
+    },
+    {
+      "name": "Literal with literal",
+      "kind": "Literal",
+      "value": "literal",
+      "accepted": true
+    },
+    {
+      "name": "Literal with blank",
+      "kind": "Literal",
+      "value": "blank",
+      "accepted": false
+    },
+    {
+      "name": "BlankNode with iri",
+      "kind": "BlankNode",
+      "value": "iri",
+      "accepted": false
+    },
+    {
+      "name": "BlankNode with literal",
+      "kind": "BlankNode",
+      "value": "literal",
+      "accepted": false
+    },
+    {
+      "name": "BlankNode with blank",
+      "kind": "BlankNode",
+      "value": "blank",
+      "accepted": true
+    },
+    {
+      "name": "BlankNodeOrIRI with iri",
+      "kind": "BlankNodeOrIRI",
+      "value": "iri",
+      "accepted": true
+    },
+    {
+      "name": "BlankNodeOrIRI with literal",
+      "kind": "BlankNodeOrIRI",
+      "value": "literal",
+      "accepted": false
+    },
+    {
+      "name": "BlankNodeOrIRI with blank",
+      "kind": "BlankNodeOrIRI",
+      "value": "blank",
+      "accepted": true
+    },
+    {
+      "name": "BlankNodeOrLiteral with iri",
+      "kind": "BlankNodeOrLiteral",
+      "value": "iri",
+      "accepted": false
+    },
+    {
+      "name": "BlankNodeOrLiteral with literal",
+      "kind": "BlankNodeOrLiteral",
+      "value": "literal",
+      "accepted": true
+    },
+    {
+      "name": "BlankNodeOrLiteral with blank",
+      "kind": "BlankNodeOrLiteral",
+      "value": "blank",
+      "accepted": true
+    },
+    {
+      "name": "IRIOrLiteral with iri",
+      "kind": "IRIOrLiteral",
+      "value": "iri",
+      "accepted": true
+    },
+    {
+      "name": "IRIOrLiteral with literal",
+      "kind": "IRIOrLiteral",
+      "value": "literal",
+      "accepted": true
+    },
+    {
+      "name": "IRIOrLiteral with blank",
+      "kind": "IRIOrLiteral",
+      "value": "blank",
+      "accepted": false
+    }
+  ],
+  "pattern": [
+    {
+      "name": "anchored digits match",
+      "pattern": "^[0-9]+$",
+      "flags": "",
+      "value": "12345",
+      "matches": true
+    },
+    {
+      "name": "anchored digits refuse letters",
+      "pattern": "^[0-9]+$",
+      "flags": "",
+      "value": "12a45",
+      "matches": false
+    },
+    {
+      "name": "unanchored pattern matches anywhere",
+      "pattern": "ab",
+      "flags": "",
+      "value": "xxabxx",
+      "matches": true
+    },
+    {
+      "name": "case-sensitive by default",
+      "pattern": "^abc$",
+      "flags": "",
+      "value": "ABC",
+      "matches": false
+    },
+    {
+      "name": "flag i ignores case",
+      "pattern": "^abc$",
+      "flags": "i",
+      "value": "ABC",
+      "matches": true
+    },
+    {
+      "name": "dot does not cross a newline",
+      "pattern": "^a.b$",
+      "flags": "",
+      "value": "a\nb",
+      "matches": false
+    },
+    {
+      "name": "flag s lets the dot cross a newline",
+      "pattern": "^a.b$",
+      "flags": "s",
+      "value": "a\nb",
+      "matches": true
+    },
+    {
+      "name": "caret needs the start without flag m",
+      "pattern": "^b",
+      "flags": "",
+      "value": "a\nb",
+      "matches": false
+    },
+    {
+      "name": "flag m anchors at every line",
+      "pattern": "^b",
+      "flags": "m",
+      "value": "a\nb",
+      "matches": true
+    },
+    {
+      "name": "alternation",
+      "pattern": "^(red|green)$",
+      "flags": "",
+      "value": "green",
+      "matches": true
+    }
+  ],
+  "patternDialect": [
+    {
+      "name": "plain class compiles",
+      "pattern": "^[a-z]+$",
+      "goCompiles": true
+    },
+    {
+      "name": "lookahead is not RE2",
+      "pattern": "^(?=a)a",
+      "goCompiles": false
+    },
+    {
+      "name": "negative lookahead is not RE2",
+      "pattern": "^(?!a)",
+      "goCompiles": false
+    },
+    {
+      "name": "lookbehind is not RE2",
+      "pattern": "(?<=a)b",
+      "goCompiles": false
+    },
+    {
+      "name": "backreference is not RE2",
+      "pattern": "(a)\\1",
+      "goCompiles": false
+    },
+    {
+      "name": "named group is fine",
+      "pattern": "(?P<x>a)",
+      "goCompiles": true
+    }
+  ],
+  "compare": [
+    {
+      "name": "integers ascending",
+      "a": {
+        "Value": "4",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": -1
+    },
+    {
+      "name": "integers equal",
+      "a": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": 0
+    },
+    {
+      "name": "integers descending",
+      "a": {
+        "Value": "6",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": 1
+    },
+    {
+      "name": "numbers compare as numbers, not text",
+      "a": {
+        "Value": "10",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "9",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": 1
+    },
+    {
+      "name": "integer equals decimal",
+      "a": {
+        "Value": "3",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "3.0",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#decimal"
+      },
+      "order": 0
+    },
+    {
+      "name": "negative below positive",
+      "a": {
+        "Value": "-1",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "1",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": -1
+    },
+    {
+      "name": "decimals",
+      "a": {
+        "Value": "2.5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#decimal"
+      },
+      "b": {
+        "Value": "2.25",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#decimal"
+      },
+      "order": 1
+    },
+    {
+      "name": "dates ascending",
+      "a": {
+        "Value": "2026-01-31",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "b": {
+        "Value": "2026-02-01",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "order": -1
+    },
+    {
+      "name": "dates equal",
+      "a": {
+        "Value": "2026-01-31",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "b": {
+        "Value": "2026-01-31",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "order": 0
+    },
+    {
+      "name": "dateTime in another zone is the same instant",
+      "a": {
+        "Value": "2026-01-31T10:00:00Z",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "b": {
+        "Value": "2026-01-31T12:00:00+02:00",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "order": 0
+    },
+    {
+      "name": "dateTime later",
+      "a": {
+        "Value": "2026-01-31T10:00:01Z",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "b": {
+        "Value": "2026-01-31T10:00:00Z",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "order": 1
+    },
+    {
+      "name": "date against dateTime is not comparable",
+      "a": {
+        "Value": "2026-01-31",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "b": {
+        "Value": "2026-01-31T00:00:00Z",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "order": null
+    },
+    {
+      "name": "number against date is not comparable",
+      "a": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "2026-01-31",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#date"
+      },
+      "order": null
+    },
+    {
+      "name": "ill-formed integer is not comparable",
+      "a": {
+        "Value": "abc",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "b": {
+        "Value": "5",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#integer"
+      },
+      "order": null
+    },
+    {
+      "name": "string is not comparable",
+      "a": {
+        "Value": "a",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#string"
+      },
+      "b": {
+        "Value": "b",
+        "Datatype": "http://www.w3.org/2001/XMLSchema#string"
+      },
+      "order": null
+    }
+  ],
+  "languageTag": [
+    {
+      "name": "two letters",
+      "tag": "en",
+      "valid": true
+    },
+    {
+      "name": "with region",
+      "tag": "de-CH",
+      "valid": true
+    },
+    {
+      "name": "three letters",
+      "tag": "fil",
+      "valid": true
+    },
+    {
+      "name": "script and region",
+      "tag": "zh-Hant-TW",
+      "valid": true
+    },
+    {
+      "name": "wildcard range",
+      "tag": "*",
+      "valid": true
+    },
+    {
+      "name": "upper case is fine",
+      "tag": "EN-us",
+      "valid": true
+    },
+    {
+      "name": "single letter",
+      "tag": "e",
+      "valid": false
+    },
+    {
+      "name": "underscore",
+      "tag": "en_US",
+      "valid": false
+    },
+    {
+      "name": "trailing hyphen",
+      "tag": "en-",
+      "valid": false
+    },
+    {
+      "name": "space inside",
+      "tag": "en US",
+      "valid": false
+    },
+    {
+      "name": "digits only first subtag",
+      "tag": "123",
+      "valid": false
+    },
+    {
+      "name": "empty",
+      "tag": "",
+      "valid": false
+    },
+    {
+      "name": "too long a subtag",
+      "tag": "abcdefghi",
+      "valid": false
+    }
+  ],
+  "languageMatch": [
+    {
+      "name": "same tag",
+      "range": "en",
+      "tag": "en",
+      "matches": true
+    },
+    {
+      "name": "range covers a longer tag",
+      "range": "en",
+      "tag": "en-US",
+      "matches": true
+    },
+    {
+      "name": "case is ignored",
+      "range": "en",
+      "tag": "EN-gb",
+      "matches": true
+    },
+    {
+      "name": "range is not a prefix of a subtag",
+      "range": "en",
+      "tag": "eng",
+      "matches": false
+    },
+    {
+      "name": "longer range does not cover shorter tag",
+      "range": "de-CH",
+      "tag": "de",
+      "matches": false
+    },
+    {
+      "name": "different language",
+      "range": "en",
+      "tag": "de",
+      "matches": false
+    },
+    {
+      "name": "wildcard covers any tag",
+      "range": "*",
+      "tag": "fr-CA",
+      "matches": true
+    },
+    {
+      "name": "wildcard does not cover an empty tag",
+      "range": "*",
+      "tag": "",
+      "matches": false
+    },
+    {
+      "name": "exact regional tag",
+      "range": "de-CH",
+      "tag": "de-CH",
+      "matches": true
+    }
+  ]
+}

@@ -85,3 +85,14 @@ The app has no permissions, and these roles are recorded as names, not enforced.
 | Modeller | Edits terms, classes and shapes | Anyone signed in; the change log records who did what |
 
 Who made each change is recorded by the server from the signed-in user, and cannot be set from the browser. If a team needs real access control, that has to come from the sign-in system in front of the app.
+
+## What changed: SHACL and OWL support
+
+Recent additions to the validation stage, all listed in the constraint support matrix of [SHACL basics](shacl-basics):
+
+- **More constraints are checked.** Allowed values, node kind, text length, value ranges and allowed languages can be set on an attribute and are checked; equality and ordering between two properties, `sh:not`, `sh:and`, `sh:xone`, `sh:node` and qualified value shapes are checked when written as Turtle. Anything the engine still does not run is listed in the not-checked banner.
+- **Severity.** A constraint can be a warning or an information note instead of a violation.
+- **Model checks.** New advisory checks for class hierarchy and naming, unused properties, disjoint classes on one individual, and functional properties without a maximum of one value.
+- **Axioms.** `owl:disjointWith` and `owl:FunctionalProperty` can be recorded; nothing is inferred from them.
+- **Reading.** The attribute dialog shows each constraint in a plain sentence, and the validation report exports as a standard SHACL report in Turtle.
+

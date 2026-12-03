@@ -117,3 +117,24 @@ Every application has exactly one owner, who is a person: the property `owned by
 ## 9. A change request and its release
 
 New question 4: *Which interfaces carry personal data?* The model cannot answer it yet, so a change request names it and proposes a relation *carries* from Interface to Data category. It adds something and changes nothing that exists, so the suggested version moves from 1.2.0 to **1.3.0** (minor). The decision, the question and the version are recorded in the change log.
+
+## 10. Checking the model against the modelling rules
+
+A first sketch of the classes, before the model checks have run. The advice is Noy & McGuinness, §4 for the hierarchy and §6 for names; the constraint side is covered by the [SHACL basics guide](shacl-basics).
+
+| Class | Parent |
+|---|---|
+| Application | — |
+| Web application | Application |
+| Interfaces | — |
+| Data category | — |
+| Person | — |
+
+Run Model checks on this sketch and two advisory findings appear, nothing else:
+
+| Check | Class | What to do |
+|---|---|---|
+| `single-subclass` | Application | It has one subclass only. Either add the sibling that is missing (for example a batch application) or fold *Web application* into *Application* and mark it with an attribute |
+| `plural-class-name` | Interfaces | A class names one kind of thing: rename it *Interface* (the label changes, the IRI stays as minted) |
+
+The third step is a constraint rather than a check. Competency question 3 needs a *lifecycle status* on every application, so the attribute is made **required**: the shape gets `sh:minCount 1` on that property, and any application without a status is then reported on the validation page. The edit is made in the attribute form, with the Required switch.

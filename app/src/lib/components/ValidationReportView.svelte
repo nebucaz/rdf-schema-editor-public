@@ -29,6 +29,7 @@
 		reportToCsv,
 		reportToJson,
 		reportToMarkdown,
+		reportToTurtle,
 		exportFilename,
 		type ExportKind
 	} from '#lib/services/validation-report-export.js';
@@ -37,7 +38,11 @@
 		summarize,
 		valueCell,
 		findingKey,
-		type ReportView
+		filterBySeverity,
+		severityLevel,
+		SEVERITY_LEVELS,
+		type ReportView,
+		type SeverityLevel
 	} from '#lib/services/validation-report-model.js';
 	import { validationReportSession } from '#lib/stores/validation-report-session.svelte.js';
 	import { validationReportFilterStore } from '#lib/stores/validation-report-filter-store.svelte.js';
@@ -103,11 +108,25 @@
 	const issues = $derived(issuesByFinding(session.issues));
 	const reconciled = $derived(session.issues.length > 0);
 
+	/** The severity levels shown; all levels (the default). A display filter only: exports follow what is on screen. */
+	let severityFilter = $state<Set<SeverityLevel>>(new Set(SEVERITY_LEVELS));
+	/** The severity controls and badges only appear when some shape sets `sh:severity`. */
+	const hasSeverities = $derived(violations.some((v) => severityLevel(v) !== 'violation'));
+	const SEVERITY_LABELS: Record<SeverityLevel, string> = { violation: 'Violation', warning: 'Warning', info: 'Info' };
+	function toggleSeverity(level: SeverityLevel) {
+		const next = new Set(severityFilter);
+		if (!next.delete(level)) next.add(level);
+		severityFilter = next;
+	}
+
 	const visibleViolations = $derived(
-		violations.filter((v) => {
-			const ns = namespaceOf(v.individualIri, namespaceStore.namespaces);
-			return ns === null || !validationReportFilterStore.hiddenNamespaces.has(ns);
-		})
+		filterBySeverity(
+			violations.filter((v) => {
+				const ns = namespaceOf(v.individualIri, namespaceStore.namespaces);
+				return ns === null || !validationReportFilterStore.hiddenNamespaces.has(ns);
+			}),
+			severityFilter
+		)
 	);
 
 	const target = $derived(parseFindingParam(new URLSearchParams(findingParam === null ? '' : { finding: findingParam })));
@@ -155,6 +174,9 @@
 			? `${counts.new} new · ${counts.tracked} tracked · ${counts.resolved} resolved since the last run`
 			: ''
 	);
+	const severityParts = $derived(
+		hasSeverities ? SEVERITY_LEVELS.map((l) => `${SEVERITY_LABELS[l]}: ${summary.bySeverity[l]}`) : []
+	);
 	const summaryParts = $derived(
 		view === 'rule'
 			? summary.byRule.map((r) => `${r.ruleId || 'No rule id'}: ${r.count}`)
@@ -182,7 +204,8 @@
 	const EXPORTS: Record<ExportKind, { label: string; mime: string; build: typeof reportToCsv }> = {
 		csv: { label: 'CSV', mime: 'text/csv;charset=utf-8', build: reportToCsv },
 		json: { label: 'JSON', mime: 'application/json', build: reportToJson },
-		md: { label: 'Markdown', mime: 'text/markdown;charset=utf-8', build: reportToMarkdown }
+		md: { label: 'Markdown', mime: 'text/markdown;charset=utf-8', build: reportToMarkdown },
+		ttl: { label: 'Turtle (sh:ValidationReport)', mime: 'text/turtle;charset=utf-8', build: reportToTurtle }
 	};
 
 	/** Exports what is on screen: the namespace-filtered findings, the chosen view, plus notChecked. */
@@ -303,6 +326,9 @@
 						<td title={v.typeIri}>{displayIri(v.typeIri)}</td>
 					{/if}
 					<td>
+						{#if severityLevel(v) !== 'violation'}
+							<span class="severity-badge severity-{severityLevel(v)}">{SEVERITY_LABELS[severityLevel(v)]}</span>
+						{/if}
 						{displayMessage(v.message)}
 						{#if isFindingId(v.id)}
 							<button type="button" class="copy-link no-print" aria-label="Copy link to this finding" onclick={() => void copyLink(v.id)}>
@@ -398,7 +424,7 @@
 		{:else if !loadError && !targetFinding}
 			<p class="notice no-print">
 				This finding is not in this run; it may have been resolved.
-				<a href={appUrl(`/issues?issue=${encodeURIComponent(target.id)}`)}>Open its issue</a>
+				<a href={appUrl('/issues')}>Open the issues</a>
 			</p>
 		{:else if targetFinding && !targetVisible}
 			<p class="notice no-print">This finding is hidden by the namespace filter.</p>
@@ -433,7 +459,10 @@
 	{:else if visibleViolations.length === 0}
 		<p class="hint">
 			{violations.length} violation{violations.length === 1 ? '' : 's'} found, but every one is hidden by the
-			current namespace filter.
+			current {severityFilter.size > 0 && severityFilter.size < SEVERITY_LEVELS.length ? 'namespace or severity' : 'namespace'} filter.
+			{#if severityFilter.size > 0 && severityFilter.size < SEVERITY_LEVELS.length}
+				<button type="button" onclick={() => (severityFilter = new Set(SEVERITY_LEVELS))}>Show all severities</button>
+			{/if}
 		</p>
 	{:else}
 		<div class="view-bar no-print">
@@ -446,6 +475,17 @@
 					</label>
 				{/each}
 			</div>
+			{#if hasSeverities}
+				<div class="group-by severity-filter" role="group" aria-label="Severity">
+					<span class="group-by-label">Severity</span>
+					{#each SEVERITY_LEVELS as level (level)}
+						<label>
+							<input type="checkbox" checked={severityFilter.size === 0 || severityFilter.has(level)} onchange={() => toggleSeverity(level)} />
+							{SEVERITY_LABELS[level]}
+						</label>
+					{/each}
+				</div>
+			{/if}
 		</div>
 		<p class="summary no-print">
 			<span>{summaryText}</span>
@@ -455,6 +495,9 @@
 					<button type="button" onclick={() => (session.folded = new Set())}>Expand all</button>
 				</span>
 			{/if}
+			{#each severityParts as part (part)}
+				<span class="summary-part severity-part">{part}</span>
+			{/each}
 			{#each summaryParts as part (part)}
 				<span class="summary-part">{part}</span>
 			{/each}
@@ -649,6 +692,26 @@
 		display: flex;
 		align-items: center;
 		gap: 0.3rem;
+	}
+
+	.severity-badge {
+		display: inline-block;
+		margin-right: 0.4rem;
+		padding: 0 0.4rem;
+		border-radius: 999px;
+		font-size: 0.72rem;
+		font-weight: 600;
+	}
+
+	.severity-warning {
+		color: var(--color-warning);
+		background: var(--color-warning-bg);
+	}
+
+	.severity-info {
+		color: var(--color-text-muted);
+		background: var(--color-primary);
+		border: 1px solid var(--color-border);
 	}
 
 	.summary {

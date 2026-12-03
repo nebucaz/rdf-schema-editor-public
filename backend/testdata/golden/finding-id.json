@@ -65,6 +65,22 @@
         "value": "x"
       },
       "id": "pwij2tkroflnco2o"
+    },
+    {
+      "name": "node shape with named property shapes (ontologist STORY-498)",
+      "violation": {
+        "id": "plnlnzk4k7ea3bgo",
+        "individualIri": "http://example.org/i1",
+        "individualLabel": "",
+        "typeIri": "http://example.org/Laptop",
+        "path": "http://example.org/serialNumber",
+        "constraint": "minCount",
+        "message": "",
+        "ruleId": "arm-s:r1",
+        "qualityDimension": "",
+        "shapeIri": "http://example.org/shapes#LaptopShape"
+      },
+      "id": "plnlnzk4k7ea3bgo"
     }
   ]
 }

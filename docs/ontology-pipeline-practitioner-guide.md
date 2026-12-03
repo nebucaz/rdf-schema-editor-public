@@ -233,6 +233,27 @@ Every application has exactly one owner, who is a person: the property `owned by
 
 New question 4: *Which interfaces carry personal data?* The model cannot answer it yet, so a change request names it and proposes a relation *carries* from Interface to Data category. It adds something and changes nothing that exists, so the suggested version moves from 1.2.0 to **1.3.0** (minor). The decision, the question and the version are recorded in the change log.
 
+### 10. Checking the model against the modelling rules
+
+A first sketch of the classes, before the model checks have run. The advice is Noy & McGuinness, §4 for the hierarchy and §6 for names; the constraint side is covered by the SHACL basics guide.
+
+| Class | Parent |
+|---|---|
+| Application | — |
+| Web application | Application |
+| Interfaces | — |
+| Data category | — |
+| Person | — |
+
+Run Model checks on this sketch and two advisory findings appear, nothing else:
+
+| Check | Class | What to do |
+|---|---|---|
+| `single-subclass` | Application | It has one subclass only. Either add the sibling that is missing (for example a batch application) or fold *Web application* into *Application* and mark it with an attribute |
+| `plural-class-name` | Interfaces | A class names one kind of thing: rename it *Interface* (the label changes, the IRI stays as minted) |
+
+The third step is a constraint rather than a check. Competency question 3 needs a *lifecycle status* on every application, so the attribute is made **required**: the shape gets `sh:minCount 1` on that property, and any application without a status is then reported on the validation page. The edit is made in the attribute form, with the Required switch.
+
 ---
 
 ## Stage Guide: Vocabulary
@@ -551,14 +572,14 @@ An ontology is the model: what kinds of things exist, how they relate, and what 
 
 - It does not use a reasoner to assess impact. **Assess impact** re-runs the questions and gates and shows what they say now; it does not infer what else would change.
 - It does not enforce the split between steward and authority. Nothing stops a steward from approving a change that the book would send to the authority.
-- It does not edit disjointness or functional-property declarations, which the book discusses.
+- It stores disjointness (**Disjoint with** in the Entity Form) and functional-property declarations (**At most one value** in the Attribute Form and Relation Form) but draws no conclusions from either.
 - It does not keep a separate version for instance data: the version is the ontology's.
 
 ### Governance for this stage
 
 Ownership is the first requirement: a named **steward** who looks after the health of the ontology (drift, documentation, the test suite) and a named **authority** who approves changes. The practical minimum is both roles named, plus a change log that records the reason for every model change. A small organisation can have one person hold both (book, pp. 235-236). Number each release with major, minor and patch, so every version is a deliberate decision (book, pp. 236-237). Keep model changes under change control and data changes under the data owner's rules (book, pp. 237-238). Tie every change request to a competency question, assess its impact by re-running the questions, and send changes to existing elements to the authority (book, p. 238). Review the questions at least every quarter (book, p. 240).
 
-The roles, cadence and the minimum to start with are on the [Governance Sheet](#governance-sheet). The pages used above are described in Competency Questions, Changes, Requests and Releases, Entity Form and Terms, Classes and Deprecation; the checks are in the Model Checks.
+The rules of thumb for choosing between a class, a property value and an individual, for placing domain and range, and for naming are in the Modelling Rules Guide. The roles, cadence and the minimum to start with are on the [Governance Sheet](#governance-sheet). The pages used above are described in Competency Questions, Changes, Requests and Releases, Entity Form and Terms, Classes and Deprecation; the checks are in the Model Checks.
 
 ### Next stage
 

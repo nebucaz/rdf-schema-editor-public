@@ -616,6 +616,23 @@ export function nodeShapeIri(
 }
 
 /**
+ * Named IRI for a *newly created* `sh:PropertyShape` (spec/ontologist STORY-498, Vogt §5.7):
+ * `<shapes base>#<Class>Shape-<propertyLocalName>`, so a finding or an `sh:node` reference can point at it.
+ * `index` 1 is the plain form; a further shape on the same class and property (a generic relation with
+ * several targets writes one shape per target) gets `-2`, `-3`, ... Minted once, never rewritten on rename.
+ * Existing blank-node property shapes stay as they are (no migration).
+ */
+export function propertyShapeIri(
+	ownerClassIri: string,
+	propIri: string,
+	namespaceBaseIri: string = DEFAULT_SHAPES_NAMESPACE_BASE,
+	index: number = 1
+): string {
+	const suffix = index > 1 ? `-${index}` : '';
+	return `${namespaceBaseIri}#${extractLocalName(ownerClassIri)}Shape-${extractLocalName(propIri)}${suffix}`;
+}
+
+/**
  * Deterministic `WorkspaceMembership` IRI for one `(workspace, element)` pair (STORY-071), mirroring
  * `nodeShapeIri`'s two-owning-resource derivation so "does this membership already exist" is an
  * `ASK` against a computed IRI rather than a search. Derived from both inputs' local names (e.g.

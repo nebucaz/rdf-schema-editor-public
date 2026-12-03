@@ -1,10 +1,12 @@
 import {
 	xsdDatatypeFromIri,
 	iriToPrefixedName,
+	extractLocalName,
 	EXTERNAL_PREFIXES,
 	ATTRIBUTED_RELATIONSHIP_IRI,
 	type XsdDatatype
 } from '#lib/utils/iri.js';
+import { sortByOrder } from './shape-hints';
 import type { FetchedProperty, FetchedSchema, FetchedSubClassOf } from './sparql-connector';
 
 export interface CanvasAttributeSpec {
@@ -20,6 +22,11 @@ export interface CanvasAttributeSpec {
 	 *  `MemberForm` never read it directly. Optional so existing hand-built test fixtures don't all
 	 *  need updating; treat a missing value as `false`. */
 	requiredForSubclasses?: boolean;
+	/** `sh:severity` of the attribute's shape (`warning` or `info`); absent means Violation. Carried for the edit form. */
+	severity?: 'warning' | 'info';
+	/** `sh:order` and `sh:description` hints of the attribute's shape (ontologist STORY-508); read only. */
+	order?: number;
+	description?: string;
 	/** Set when this attribute is inherited from an ancestor class (STORY-108) — absent for a
 	 *  class's own attributes. `className` is resolved here (not left to the renderer) so
 	 *  `EntityNode` stays pure display. */
@@ -45,6 +52,8 @@ export interface CanvasRelationFieldSpec {
 	/** Set on a concept field (concept-valued-properties): the scheme the value must belong to. Such a field has no
 	 *  target class (`targetClassIri` and `targetClassName` are `''`) and never an edge. */
 	valueSchemeIri?: string;
+	/** `sh:severity` of the property shape (`warning` or `info`); absent means Violation. */
+	severity?: 'warning' | 'info';
 	/** See `CanvasAttributeSpec.inheritedFrom` (STORY-108) — same ancestor-merge concept, reused here
 	 *  by `mergeAncestorRelations`. */
 	inheritedFrom?: { classIri: string; className: string };
@@ -85,6 +94,9 @@ export interface EntityNodeSpec {
 	 *  Optional so existing hand-built `EntityNodeSpec` fixtures don't all need updating; treat a
 	 *  missing value as empty. */
 	subclassRequiredAttributes?: CanvasClassLevelAttributeSpec[];
+	/** Classes declared `owl:disjointWith` this one, from a triple stored on either side (ontologist STORY-504).
+	 *  Absent when there are none. Only a declaration: nothing is inferred from it. */
+	disjointWith?: { iri: string; name: string }[];
 }
 
 export interface ExternalNodeSpec {
@@ -406,6 +418,25 @@ export function isAuthoritativeEntity(
 	return subClassOf.some((r) => r.sub === classIriValue && r.super === markerClassIri);
 }
 
+/** Each class's `owl:disjointWith` partners, the same on both sides of one stored triple (ontologist STORY-504). */
+export function disjointPartnersByClass(
+	schema: FetchedSchema,
+	classLabelByIri: Map<string, string>
+): Map<string, { iri: string; name: string }[]> {
+	const byClass = new Map<string, { iri: string; name: string }[]>();
+	const add = (from: string, to: string) => {
+		const list = byClass.get(from) ?? [];
+		if (list.some((p) => p.iri === to)) return;
+		list.push({ iri: to, name: classLabelByIri.get(to) ?? extractLocalName(to) });
+		byClass.set(from, list);
+	};
+	for (const d of schema.disjointWith ?? []) {
+		add(d.a, d.b);
+		add(d.b, d.a);
+	}
+	return byClass;
+}
+
 /**
  * Pure reconstruction of the canvas model from a fetched schema (STORY-009) — no GraphDB access,
  * so it's fully unit-testable.
@@ -458,10 +489,15 @@ export function buildCanvasModel(
 			// (STORY: generalized Concept Namespace pattern).
 			required: dp.required && !dp.requiredForSubclasses,
 			repeatable: dp.repeatable,
-			requiredForSubclasses: dp.requiredForSubclasses
+			requiredForSubclasses: dp.requiredForSubclasses,
+			...(dp.severity && dp.severity !== 'violation' ? { severity: dp.severity } : {}),
+			...(dp.order !== undefined ? { order: dp.order } : {}),
+			...(dp.description ? { description: dp.description } : {})
 		});
 		attributesByClass.set(dp.domain, list);
 	}
+	// sh:order hints (ontologist STORY-508): ordered attributes first, ties by label; without hints nothing moves.
+	for (const [domain, list] of attributesByClass) attributesByClass.set(domain, sortByOrder(list));
 
 	const membersByClass = new Map<string, CanvasMemberSpec[]>();
 	for (const individual of schema.individuals) {
@@ -493,7 +529,8 @@ export function buildCanvasModel(
 			targetClassIri: op.range,
 			targetClassName: classLabelByIri.get(op.range) ?? op.range,
 			required: op.required,
-			repeatable: op.repeatable
+			repeatable: op.repeatable,
+			...(op.severity && op.severity !== 'violation' ? { severity: op.severity } : {})
 		});
 		relationsByClass.set(op.domain, list);
 	}
@@ -511,7 +548,8 @@ export function buildCanvasModel(
 			targetClassName: '',
 			valueSchemeIri: cp.valueSchemeIri,
 			required: cp.required,
-			repeatable: cp.repeatable
+			repeatable: cp.repeatable,
+			...(cp.severity && cp.severity !== 'violation' ? { severity: cp.severity } : {})
 		});
 		conceptByClass.set(cp.domain, list);
 	}
@@ -524,6 +562,8 @@ export function buildCanvasModel(
 			.map((c) => c.iri)
 			.filter((iri) => isLabelRequiredForClass(iri, ownLabelRequiredClassIris, inheritanceTriples))
 	);
+
+	const disjointByClass = disjointPartnersByClass(schema, classLabelByIri);
 
 	const entityNodes: EntityNodeSpec[] = localClasses.map((c) => ({
 		kind: 'entity',
@@ -541,7 +581,8 @@ export function buildCanvasModel(
 			inheritanceTriples,
 			schema.datatypeProperties,
 			classLabelByIri
-		)
+		),
+		...(disjointByClass.has(c.iri) ? { disjointWith: disjointByClass.get(c.iri) } : {})
 	}));
 
 	const edges: EdgeSpec[] = [];

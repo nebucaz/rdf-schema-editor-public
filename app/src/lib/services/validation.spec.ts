@@ -225,6 +225,36 @@ describe('checkStructural (STORY-013)', () => {
 	});
 });
 
+describe('hand-written sh:or of a class and a datatype (ontologist STORY-490)', () => {
+	// SHACL allows what OWL forbids: one union holding a class alternative and a datatype alternative.
+	const MIXED = `
+		${PREFIXES}
+		<urn:Agent> a owl:Class .
+		<urn:Person> a owl:Class .
+		<urn:owner> a owl:ObjectProperty ; rdfs:domain <urn:Agent> ; rdfs:range <urn:Person> .
+		<urn:AgentShape> a sh:NodeShape ;
+			sh:targetClass <urn:Agent> ;
+			sh:property [
+				sh:path <urn:owner> ;
+				sh:or ( [ sh:class <urn:Person> ] [ sh:datatype xsd:string ] )
+			] .
+	`;
+
+	it('passes the SHACL well-formedness and structural checks', () => {
+		const quads = parseTurtle(MIXED);
+		const declared = new Set(['urn:Agent', 'urn:Person']);
+		expect(checkShaclWellFormedness(quads, declared)).toEqual([]);
+		expect(checkStructural(quads)).toEqual([]);
+	});
+
+	it('is not rejected when the owning property is a datatype property', () => {
+		const quads = parseTurtle(`
+			${MIXED.replace('a owl:ObjectProperty ; rdfs:domain <urn:Agent> ; rdfs:range <urn:Person>', 'a owl:DatatypeProperty ; rdfs:domain <urn:Agent> ; rdfs:range xsd:string')}
+		`);
+		expect(checkStructural(quads)).toEqual([]);
+	});
+});
+
 describe('checkCatalogStructural (data-catalog Story 010)', () => {
 	const COMPLETE_DATASET = `
 		${CATALOG_PREFIXES}

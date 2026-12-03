@@ -193,13 +193,16 @@ func TestIssuesDoesNotImportServiceNow(t *testing.T) {
 
 func TestReconcileOnlyMarksTicketedIssuesPending(t *testing.T) {
 	ticketed := sample()
-	ticketed.ID = "aaaaaaaaaaaaaaaa"
+	ticketed.IndividualIri = base + "#t"
+	ticketed = perIndividual(ticketed)
 	ticketed.Tickets = []Ticket{{CorrelationID: ticketed.ID, Number: "INC1"}}
 	ticketed.ExternalSystem, ticketed.ExternalID, ticketed.SyncState = ExternalSystemServiceNow, "INC1", SyncSynced
 	plain := sample()
-	plain.ID = "bbbbbbbbbbbbbbbb"
+	plain.IndividualIri = base + "#p"
+	plain = perIndividual(plain)
 	manual := sample()
-	manual.ID = "cccccccccccccccc"
+	manual.IndividualIri = base + "#m"
+	manual = perIndividual(manual)
 	manual.ExternalSystem, manual.ExternalID = "Jira", "ABC-1"
 	repo := newMemRepo(ticketed, plain, manual)
 
@@ -216,12 +219,12 @@ func TestReconcileOnlyMarksTicketedIssuesPending(t *testing.T) {
 
 	// the finding returns: re-opened and pending again; an unchanged finding stays synced
 	repo.byID[ticketed.ID] = withSync(repo.byID[ticketed.ID], SyncSynced)
-	run(t, repo, []validation.Violation{viol(ticketed.ID)}, nil, t2)
+	run(t, repo, []validation.Violation{violFor("ffffffffffffffff", ticketed.IndividualIri)}, nil, t2)
 	if got := repo.byID[ticketed.ID]; got.Status != StatusOpen || got.SyncState != SyncPending {
 		t.Errorf("returned = %+v", got)
 	}
 	repo.byID[ticketed.ID] = withSync(repo.byID[ticketed.ID], SyncSynced)
-	run(t, repo, []validation.Violation{viol(ticketed.ID)}, nil, "2026-02-03T00:00:00.000Z")
+	run(t, repo, []validation.Violation{violFor("ffffffffffffffff", ticketed.IndividualIri)}, nil, "2026-02-03T00:00:00.000Z")
 	if got := repo.byID[ticketed.ID]; got.SyncState != SyncSynced {
 		t.Errorf("unchanged finding must stay synced: %+v", got)
 	}

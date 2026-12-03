@@ -25,10 +25,37 @@ type PropertyConstraint struct {
 	Pattern   string
 	Flags     string
 	MinLength *int
+	// MaxLength is `sh:maxLength`, measured like MinLength.
+	MaxLength *int
+	// MinInclusive, MaxInclusive, MinExclusive and MaxExclusive are the `sh:min/maxInclusive/Exclusive` bounds: typed
+	// literals compared with the value (numbers and dates, see compareLiterals).
+	MinInclusive, MaxInclusive, MinExclusive, MaxExclusive *Bound
 	// UniqueLang is `sh:uniqueLang true`: no two values of the path may share a language tag. Untagged
 	// values are not compared.
-	UniqueLang    bool
-	TargetClasses []string
+	UniqueLang bool
+	// In is the `sh:in` list: every value must be one of these terms (member order is not kept).
+	In []Term
+	// LanguageIn is the `sh:languageIn` list of language ranges (`en`, `de-CH`, `*`); member order is not kept.
+	LanguageIn []string
+	// NodeKind is the IRI of `sh:nodeKind` (`sh:IRI`, `sh:Literal`, ...); "" when the shape has none.
+	NodeKind string
+	// Equals, Disjoint, LessThan and LessThanOrEquals are the property-pair constraints (`sh:equals`, ...): the other
+	// predicates the values of Path are compared with. PairUnsupported names the pair constructs whose value is not a
+	// plain predicate IRI (a path expression), which the engine reports as not checked.
+	Equals, Disjoint, LessThan, LessThanOrEquals []string
+	PairUnsupported                              []string
+	// Logical are the `sh:not`/`sh:and`/`sh:xone` constraints over simple inner shapes; LogicalUnsupported the ones
+	// the engine cannot evaluate (reported as not checked, RuleId filled in when checking).
+	Logical            []LogicalConstraint
+	LogicalUnsupported []NotChecked
+	// Nested are the `sh:node` and `sh:qualifiedValueShape` constraints; NestedUnsupported the ones not evaluated.
+	Nested            []NestedConstraint
+	NestedUnsupported []NotChecked
+	TargetClasses     []string
+	// Severity is the finding severity from `sh:severity` on the property shape ("" = Violation); UnknownSeverity is a
+	// `sh:severity` value that is none of the SHACL three, reported as not checked.
+	Severity        string
+	UnknownSeverity string
 }
 
 // EffectiveShape resolves classIri's own `sh:property` constraints (ownConstraints[classIri])

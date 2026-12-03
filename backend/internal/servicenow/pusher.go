@@ -84,9 +84,12 @@ func (p *Pusher) PushIssue(ctx context.Context, i issues.Issue) error {
 
 func snapshotNote(i issues.Issue) string {
 	var b strings.Builder
-	b.WriteString("Finding as of the latest validation run: " + i.Message)
-	if i.Value != nil {
-		b.WriteString(" (offending value: " + *i.Value + ")")
+	b.WriteString("Findings as of the latest validation run:")
+	for _, f := range issues.FindingsOf(i) {
+		b.WriteString("\n- " + f.Message)
+		if f.Value != nil {
+			b.WriteString(" (offending value: " + *f.Value + ")")
+		}
 	}
 	return b.String()
 }

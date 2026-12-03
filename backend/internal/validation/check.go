@@ -32,6 +32,12 @@ type Violation struct {
 	// distinguishable from none (minCount, maxCount, or a sh:sparql row without ?value). It is not
 	// part of the finding key (individual, ruleId, path, constraint).
 	Value *string `json:"value,omitempty"`
+	// Severity is `warning` or `info`; empty (and omitted) means Violation, the SHACL default. It is not part of
+	// the finding id or the finding key.
+	Severity string `json:"severity,omitempty"`
+	// SourceConstraintComponent is the IRI of the SHACL constraint component behind Constraint (ConstraintComponentIri),
+	// for the standard validation report export; omitted for a constraint kind without one.
+	SourceConstraintComponent string `json:"sourceConstraintComponent,omitempty"`
 }
 
 // CheckSnapshot checks every individual in snapshot against the effective (own + inherited) shape
@@ -65,6 +71,9 @@ type checkRun struct {
 	patterns   map[string]*regexp.Regexp // key: flags + "\x00" + pattern; nil entry = uncompilable
 	notChecked []NotChecked
 	reported   map[NotChecked]bool
+	// nested is the state of sh:node / sh:qualifiedValueShape evaluation: the shapes by IRI, the (shape, node) pairs in
+	// progress (cycle guard), the current depth and the steps taken (budget).
+	nested nestedState
 }
 
 // pattern compiles pattern with the SHACL flags it supports (i, s, m); ok is false, and the
@@ -100,9 +109,18 @@ func (r *checkRun) pattern(c PropertyConstraint) (*regexp.Regexp, bool) {
 	return re, re != nil
 }
 
+// skip records, once, a construct of constraint that the engine could not evaluate.
+func (r *checkRun) skip(c PropertyConstraint, construct, reason string) {
+	entry := NotChecked{ShapeIri: c.ShapeIri, RuleId: c.RuleId, Construct: construct, Reason: reason}
+	if !r.reported[entry] {
+		r.reported[entry] = true
+		r.notChecked = append(r.notChecked, entry)
+	}
+}
+
 // CheckSnapshotDetailed is CheckSnapshot plus the list of constraints that could not be checked.
 func CheckSnapshotDetailed(snapshot ValidationSnapshot) CheckResult {
-	run := &checkRun{patterns: map[string]*regexp.Regexp{}, reported: map[NotChecked]bool{}, notChecked: append([]NotChecked(nil), snapshot.NotChecked...)}
+	run := &checkRun{patterns: map[string]*regexp.Regexp{}, reported: map[NotChecked]bool{}, nested: newNestedState(), notChecked: append([]NotChecked(nil), snapshot.NotChecked...)}
 	shapeCache := make(map[string][]PropertyConstraint)
 	effectiveShape := func(classIri string) []PropertyConstraint {
 		if cached, ok := shapeCache[classIri]; ok {
@@ -131,6 +149,12 @@ func CheckSnapshotDetailed(snapshot ValidationSnapshot) CheckResult {
 		}
 	}
 	assignFindingIDs(violations)
+	for _, entry := range unknownSeverityEntries(snapshot) {
+		if !run.reported[entry] {
+			run.reported[entry] = true
+			run.notChecked = append(run.notChecked, entry)
+		}
+	}
 	return CheckResult{Violations: violations, NotChecked: run.notChecked}
 }
 
@@ -156,7 +180,7 @@ func checkConstraint(run *checkRun, individual, label, typeIri string, constrain
 			IndividualIri: individual, IndividualLabel: label, TypeIri: typeIri, Path: constraint.Path,
 			Constraint: kind, Message: message,
 			RuleId: constraint.RuleId, QualityDimension: constraint.QualityDimension, ShapeIri: constraint.ShapeIri,
-			Value: value,
+			Value: value, Severity: constraint.Severity,
 		}
 	}
 
@@ -186,6 +210,50 @@ func checkConstraint(run *checkRun, individual, label, typeIri string, constrain
 		}
 	}
 
+	if constraint.MaxLength != nil {
+		for _, v := range matching {
+			if v.IsBlank || utf8.RuneCountInString(v.Value) > *constraint.MaxLength {
+				violations = append(violations, newViolation("maxLength", fmt.Sprintf("expected at most %d character(s) for %s", *constraint.MaxLength, constraint.Path), &v.Value))
+				break
+			}
+		}
+	}
+
+	for _, rc := range rangeChecks(constraint) {
+		if _, readable := compareLiterals(*rc.bound, *rc.bound); !readable {
+			run.skip(constraint, "sh:"+rc.kind, "the bound "+rc.bound.Value+" ("+rc.bound.Datatype+") is not a number or date the engine can compare")
+			continue
+		}
+		for _, v := range matching {
+			value := v.Value
+			ok := false
+			if !v.IsIRI && !v.IsBlank {
+				if order, comparable := compareLiterals(Bound{Value: v.Value, Datatype: v.Datatype}, *rc.bound); comparable {
+					ok = rc.holds(order)
+				}
+			}
+			if !ok {
+				violations = append(violations, newViolation(rc.kind, fmt.Sprintf("expected %s of %s to be %s %s, found %s", "every value", constraint.Path, rc.words, rc.bound.Value, v.Value), &value))
+				break
+			}
+		}
+	}
+
+	if len(constraint.LanguageIn) > 0 {
+		for _, r := range constraint.LanguageIn {
+			if !validLanguageRange(r) {
+				run.skip(constraint, "sh:languageIn", "the language range "+r+" is not a language tag")
+			}
+		}
+		for _, v := range matching {
+			if v.IsIRI || v.IsBlank || !languageInList(v.Lang, constraint.LanguageIn) {
+				shown := v.Value
+				violations = append(violations, newViolation("languageIn", fmt.Sprintf("expected every value of %s to be in one of the languages %s", constraint.Path, strings.Join(constraint.LanguageIn, ", ")), &shown))
+				break
+			}
+		}
+	}
+
 	if constraint.UniqueLang {
 		seen := map[string]bool{}
 		for _, v := range matching {
@@ -210,6 +278,45 @@ func checkConstraint(run *checkRun, individual, label, typeIri string, constrain
 				}
 			}
 		}
+	}
+
+	if constraint.NodeKind != "" {
+		if v, bad, known := checkNodeKind(constraint.NodeKind, matching); !known {
+			run.skip(constraint, "sh:nodeKind", "unknown node kind "+constraint.NodeKind)
+		} else if bad {
+			shown := v.Value
+			violations = append(violations, newViolation("nodeKind", fmt.Sprintf("expected every value of %s to be %s, found %s", constraint.Path, nodeKindWords(constraint.NodeKind), nodeKindOf(v)), &shown))
+		}
+	}
+
+	for _, n := range constraint.NestedUnsupported {
+		run.skip(constraint, n.Construct, n.Reason)
+	}
+	violations = append(violations, checkNested(run, constraint, matching, snapshot, newViolation)...)
+	for _, n := range constraint.LogicalUnsupported {
+		run.skip(constraint, n.Construct, n.Reason)
+	}
+	for _, lc := range constraint.Logical {
+		if v, bad := checkLogical(lc, matching, snapshot); bad {
+			shown := v.Value
+			violations = append(violations, newViolation(lc.Kind, fmt.Sprintf("expected every value of %s %s, found %s", constraint.Path, logicalWords(lc.Kind), shown), &shown))
+		}
+	}
+	for _, p := range constraint.PairUnsupported {
+		run.skip(constraint, p, "only a plain predicate is supported as the other path, not a path expression")
+	}
+	for _, pc := range pairChecks(constraint) {
+		for _, other := range pc.others {
+			if v, bad := pc.check(matching, otherValues(values, other)); bad {
+				shown := v.Value
+				violations = append(violations, newViolation(pc.kind, fmt.Sprintf("expected %s %s %s, found %s", constraint.Path, pc.words, other, shown), &shown))
+			}
+		}
+	}
+
+	if v, bad := checkIn(constraint, matching); bad {
+		shown := v.Value
+		violations = append(violations, newViolation("in", fmt.Sprintf("expected %s to be one of the allowed values, found %s", constraint.Path, shown), &shown))
 	}
 
 	if len(constraint.TargetClasses) > 0 {

@@ -11,6 +11,11 @@
 		/** See `CanvasAttributeSpec.requiredForSubclasses` — carried through purely so the Edit
 		 *  Attribute dialog can pre-populate its own checkbox; not rendered on the node itself. */
 		requiredForSubclasses?: boolean;
+		/** See `CanvasAttributeSpec.severity` — for the Edit Attribute dialog. */
+		severity?: 'warning' | 'info';
+		/** See `CanvasAttributeSpec.order`/`description` — hints from the shape, for the summary. */
+		order?: number;
+		description?: string;
 		/** Set when this attribute is inherited from an ancestor class (STORY-108) — absent for a
 		 *  class's own attributes. A static, non-interactive hint only: no click/navigation behavior
 		 *  (see the story's "Future work" note on jump-to-ancestor). */
@@ -29,6 +34,7 @@
 		targetClassName: string;
 		required: boolean;
 		repeatable: boolean;
+		severity?: 'warning' | 'info';
 		inheritedFrom?: { classIri: string; className: string };
 	}
 

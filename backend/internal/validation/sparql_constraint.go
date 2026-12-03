@@ -323,7 +323,7 @@ func newSparqlViolation(c SparqlConstraint, row SparqlRow, typeIri, label string
 	v := Violation{
 		IndividualIri: row.This, IndividualLabel: label, TypeIri: typeIri, Path: row.Path,
 		Constraint: "sparql", Message: message,
-		RuleId: c.RuleId, QualityDimension: c.QualityDimension, ShapeIri: c.ShapeIri,
+		RuleId: c.RuleId, QualityDimension: c.QualityDimension, ShapeIri: c.ShapeIri, Severity: c.Severity,
 	}
 	if row.HasValue {
 		v.Value = &row.Value

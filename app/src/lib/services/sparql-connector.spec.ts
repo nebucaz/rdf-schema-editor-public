@@ -1009,12 +1009,12 @@ describe('SparqlConnector — generic relations (STORY-052)', () => {
 		expect(updates[0]).toContain(`sh:path <${existingIri}>`);
 		expect(updates[0]).toContain(`sh:class <${tool}>`);
 		expect(updates[0]).toContain(`sh:class <${ingredient}>`);
-		// Two independent `sh:property [ ... ]` blocks on the shape, one per target class — the
+		// Two independent named `sh:property <...>` shapes (STORY-498) on the shape, one per target class — the
 		// freshly-written INSERT never uses sh:or, even though the DELETE/WHERE half still mentions
 		// it to clean up any legacy sh:or-shaped data (forward-fix only, no migration).
 		const insertSection = updates[0].slice(updates[0].indexOf('INSERT DATA'));
 		expect(insertSection).not.toContain('sh:or');
-		expect(insertSection.split(`<${shapeIri}> sh:property [`).length - 1).toBe(2);
+		expect(insertSection.split(`<${shapeIri}> sh:property <`).length - 1).toBe(2);
 		expect(updates[0]).toContain('DELETE');
 	});
 
@@ -1094,7 +1094,7 @@ describe('SparqlConnector — generic relations (STORY-052)', () => {
 		expect(updates[0]).not.toContain(`sh:class <${ingredient}>`);
 		const insertSection = updates[0].slice(updates[0].indexOf('INSERT DATA'));
 		expect(insertSection).not.toContain('sh:or');
-		expect(insertSection.split(`<${shapeIri}> sh:property [`).length - 1).toBe(2);
+		expect(insertSection.split(`<${shapeIri}> sh:property <`).length - 1).toBe(2);
 	});
 
 	it('updateObjectProperty on a generic relation renames the shared owl:ObjectProperty\'s own rdfs:label — a rename is global, since the property is shared', async () => {

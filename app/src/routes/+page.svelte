@@ -83,6 +83,10 @@
 		type FetchedIndividualIndividualRelation,
 		type FetchedSubClassOf
 	} from '#lib/services/sparql-connector.js';
+	import type { ShapeSeverity } from '#lib/services/shape-severity.js';
+	import { isFunctionalIn, withFunctional } from '#lib/services/functional-property.js';
+	import type { AttributeFacets } from '#lib/services/shape-facets.js';
+	import type { ShapeExtras } from '#lib/services/shape-hints.js';
 	import { runLinkGates } from '#lib/services/gates/link.js';
 	import { conceptStore } from '#lib/stores/concept-store.svelte.js';
 	import type { Concept } from '#lib/services/skos-concept.js';
@@ -94,7 +98,7 @@
 		import { loadAssertionOptions } from '#lib/services/assertion-options.js';
 	import { externalVocabStore } from '#lib/stores/external-vocab-store.svelte.js';
 	import { settingsStore } from '#lib/stores/settings-store.svelte.js';
-	import { buildCanvasModel, type CanvasModel, type CanvasClassLevelAttributeSpec } from '#lib/services/canvas-model.js';
+	import { buildCanvasModel, disjointPartnersByClass, type CanvasModel, type CanvasClassLevelAttributeSpec } from '#lib/services/canvas-model.js';
 	import {
 		GraphDbLayoutStore,
 		KeyedDebouncer,
@@ -122,7 +126,8 @@
 	import {
 		addIndividualToSchema,
 		removeIndividualFromSchema,
-		renameIndividualInSchema
+		renameIndividualInSchema,
+		addClassToSchema
 	} from '#lib/services/individual-cache.js';
 
 	type CanvasNode = EntityNodeType | ExternalClassNodeType | IndividualNodeType | NoteNodeType;
@@ -520,6 +525,34 @@
 		applyNoteNodesAndEdges();
 	}
 
+	/** Disjoint partner of the class being edited, written at once (ontologist STORY-504). The stored triple lives in
+	 *  the first class's namespace graph; the local schema copy is patched and the canvas rebuilt, no refetch. */
+	async function handleAddDisjoint(classIriValue: string, partnerIri: string) {
+		const ns = nodeNamespaces.get(classIriValue) ?? activeNamespaceBaseIri();
+		const { written } = await sparqlConnector.insertDisjointWith(classIriValue, partnerIri, ns);
+		if (!written || !lastFetchedSchema) return;
+		lastFetchedSchema = {
+			...lastFetchedSchema,
+			disjointWith: [...(lastFetchedSchema.disjointWith ?? []), { a: classIriValue, b: partnerIri, namespaceBaseIri: ns }]
+		};
+		buildAndApplyCanvasModel(lastFetchedSchema);
+		applyNoteNodesAndEdges();
+	}
+
+	async function handleRemoveDisjoint(classIriValue: string, partnerIri: string) {
+		await sparqlConnector.deleteDisjointWith(classIriValue, partnerIri);
+		if (!lastFetchedSchema) return;
+		lastFetchedSchema = {
+			...lastFetchedSchema,
+			disjointWith: (lastFetchedSchema.disjointWith ?? []).filter(
+				(d) =>
+					!((d.a === classIriValue && d.b === partnerIri) || (d.a === partnerIri && d.b === classIriValue))
+			)
+		};
+		buildAndApplyCanvasModel(lastFetchedSchema);
+		applyNoteNodesAndEdges();
+	}
+
 	function handleViewModeChange(mode: ViewMode) {
 		viewMode = mode;
 		viewModeStore.setViewMode(mode);
@@ -664,7 +697,7 @@
 	let editEntitySubclassRequiredAttributes = $state<CanvasClassLevelAttributeSpec[]>([]);
 	let editEntitySubclassAttributeValues = $state<Record<string, string>>({});
 	let deleteEntityId = $state<string | null>(null);
-	let deleteEntityWarning = $state<{ externalReferences: string[]; subClassReferences: string[] } | null>(
+	let deleteEntityWarning = $state<{ externalReferences: string[]; subClassReferences: string[]; disjointReferences: string[] } | null>(
 		null
 	);
 	let deleteEntityBusy = $state(false);
@@ -751,6 +784,8 @@
 				attributeGroupOnOneLine = false;
 				attributeDisplayAsChips = false;
 				attributeSourceFieldLoaded = true;
+				attributeFacets = {};
+				attributeShapeExtras = undefined;
 			},
 			onEditAttribute: (attribute: EntityAttributeVM) => {
 				attributeModal = { classIri: classIriValue, attribute };
@@ -758,11 +793,17 @@
 				attributeSourceField = '';
 				attributeGroupOnOneLine = false;
 				attributeDisplayAsChips = false;
+				attributeFacets = {};
+				attributeShapeExtras = undefined;
 				const namespaceBaseIri = nodeNamespaces.get(classIriValue) ?? activeNamespaceBaseIri();
 				void Promise.all([
 					sparqlConnector.fetchAttributeSourceField(attribute.iri, namespaceBaseIri),
-					sparqlConnector.fetchAttributeDisplayMarkers(attribute.iri, namespaceBaseIri)
-				]).then(([sourceField, displayMarkers]) => {
+					sparqlConnector.fetchAttributeDisplayMarkers(attribute.iri, namespaceBaseIri),
+					sparqlConnector.fetchAttributeFacets(classIriValue, attribute.iri, namespaceBaseIri),
+					sparqlConnector.fetchAttributeShapeExtras(classIriValue, attribute.iri, namespaceBaseIri)
+				]).then(([sourceField, displayMarkers, facets, extras]) => {
+					attributeFacets = facets;
+					attributeShapeExtras = extras;
 					attributeSourceField = sourceField ?? '';
 					attributeGroupOnOneLine = displayMarkers.groupOnOneLine;
 					attributeDisplayAsChips = displayMarkers.displayAsChips;
@@ -848,6 +889,16 @@
 		await linkClassConcept(iri, definedByConcept, resolvedNamespaceBaseIri);
 		if (color) nodeColorStore.setColor(iri, color);
 		nodeNamespaces.set(iri, resolvedNamespaceBaseIri);
+		// The canvas is rebuilt from `lastFetchedSchema` (a members change, a view toggle), and the Add Entity lookup
+		// reads it: without the new class both would lose it.
+		if (lastFetchedSchema) {
+			lastFetchedSchema = addClassToSchema(lastFetchedSchema, {
+				iri,
+				label: name,
+				comment: description || null,
+				namespaceBaseIri: resolvedNamespaceBaseIri
+			});
+		}
 		// The Option/Alt+click-on-canvas context menu's "+ Add Entity" choice overrides the
 		// viewport-centered grid slot with the exact click position (see `addEntityAtPosition`).
 		const position = addEntityAtPosition ?? nextPosition();
@@ -928,6 +979,16 @@
 		await linkClassConcept(iri, definedByConcept, resolvedNamespaceBaseIri);
 		if (color) nodeColorStore.setColor(iri, color);
 		nodeNamespaces.set(iri, resolvedNamespaceBaseIri);
+		// The canvas is rebuilt from `lastFetchedSchema` (a members change, a view toggle), and the Add Entity lookup
+		// reads it: without the new class both would lose it.
+		if (lastFetchedSchema) {
+			lastFetchedSchema = addClassToSchema(lastFetchedSchema, {
+				iri,
+				label: name,
+				comment: description || null,
+				namespaceBaseIri: resolvedNamespaceBaseIri
+			});
+		}
 		await sparqlConnector.addWorkspaceMember(currentWorkspaceIri(), iri, position.x, position.y);
 		workspaceMembers = new Set([...workspaceMembers, iri]);
 		const newNode: EntityNodeType = {
@@ -1023,12 +1084,19 @@
 			if (!result.deleted) {
 				deleteEntityWarning = {
 					externalReferences: result.externalReferences,
-					subClassReferences: result.subClassReferences.map((ref) => ref.subIri)
+					subClassReferences: result.subClassReferences.map((ref) => ref.subIri),
+					disjointReferences: result.disjointReferences ?? []
 				};
 				return;
 			}
 			nodes = nodes.filter((n) => n.id !== classIriValue);
 			edges = edges.filter((e) => e.source !== classIriValue && e.target !== classIriValue);
+			if (lastFetchedSchema?.disjointWith) {
+				lastFetchedSchema = {
+					...lastFetchedSchema,
+					disjointWith: lastFetchedSchema.disjointWith.filter((d) => d.a !== classIriValue && d.b !== classIriValue)
+				};
+			}
 			// STORY-083: the connector's own cascade already cleared `noteLinkedElement` in GraphDB —
 			// mirror that client-side so a Note that pointed at this class shows as unlinked (not still
 			// "linked" to an IRI that no longer resolves to anything on canvas) without a full reload.
@@ -1061,8 +1129,19 @@
 	let attributeGroupOnOneLine = $state(false);
 	let attributeDisplayAsChips = $state(false);
 	let attributeSourceFieldLoaded = $state(true);
+	/** The attribute's value facets (allowed values, ...), read when its edit form opens (ontologist sprint 5). */
+	let attributeFacets = $state<AttributeFacets>({});
+	let attributeShapeExtras = $state<ShapeExtras | undefined>(undefined);
 	let deleteAttributeTarget = $state<{ classIri: string; attribute: EntityAttributeVM } | null>(null);
 	let deleteAttributeBusy = $state(false);
+
+	/** Writes the `owl:FunctionalProperty` declaration only when it differs from the loaded schema, and keeps the local
+	 *  copy in step so the next form opens with the saved value (ontologist STORY-505). */
+	async function applyFunctional(propIri: string, functional: boolean, namespaceBaseIri: string) {
+		if (isFunctionalIn(lastFetchedSchema, propIri) === functional) return;
+		await sparqlConnector.setFunctionalProperty(propIri, functional, namespaceBaseIri);
+		if (lastFetchedSchema) lastFetchedSchema = withFunctional(lastFetchedSchema, propIri, functional);
+	}
 
 	async function handleAttributeSubmit(
 		name: string,
@@ -1072,7 +1151,10 @@
 		sourceField: string,
 		requiredForSubclasses: boolean,
 		groupOnOneLine: boolean,
-		displayAsChips: boolean
+		displayAsChips: boolean,
+		severity: ShapeSeverity,
+		facets: AttributeFacets,
+		functional: boolean
 	) {
 		if (!attributeModal) return;
 		const node = findEntityNode(attributeModal.classIri);
@@ -1083,6 +1165,7 @@
 		// buildCanvasModel's own construction, so the locally-patched node data below never disagrees
 		// with what a full reload would compute.
 		const effectiveRequired = required && !requiredForSubclasses;
+		const shownSeverity = severity === 'violation' ? undefined : severity;
 
 		if (editingAttribute) {
 			await sparqlConnector.updateDatatypeProperty(
@@ -1093,10 +1176,13 @@
 					datatype,
 					required,
 					repeatable,
-					requiredForSubclasses
+					requiredForSubclasses,
+					severity,
+					facets
 				},
 				attrNamespaceBaseIri
 			);
+			await applyFunctional(editingAttribute.iri, functional, attrNamespaceBaseIri);
 			await sparqlConnector.updateAttributeSourceField(editingAttribute.iri, sourceField || null, attrNamespaceBaseIri);
 			await sparqlConnector.updateAttributeDisplayMarkers(
 				editingAttribute.iri,
@@ -1107,7 +1193,7 @@
 				...d,
 				attributes: d.attributes.map((a: EntityAttributeVM) =>
 					a.iri === editingAttribute.iri
-						? { ...a, name, datatype, required: effectiveRequired, repeatable, requiredForSubclasses }
+						? { ...a, name, datatype, required: effectiveRequired, repeatable, requiredForSubclasses, severity: shownSeverity }
 						: a
 				)
 			}));
@@ -1119,8 +1205,11 @@
 				required,
 				repeatable,
 				attrNamespaceBaseIri,
-				requiredForSubclasses
+				requiredForSubclasses,
+				severity,
+				facets
 			);
+			await applyFunctional(iri, functional, attrNamespaceBaseIri);
 			if (sourceField) await sparqlConnector.updateAttributeSourceField(iri, sourceField, attrNamespaceBaseIri);
 			if (groupOnOneLine || displayAsChips) {
 				await sparqlConnector.updateAttributeDisplayMarkers(iri, { groupOnOneLine, displayAsChips }, attrNamespaceBaseIri);
@@ -1129,7 +1218,7 @@
 				...d,
 				attributes: [
 					...d.attributes,
-					{ iri, name, datatype, required: effectiveRequired, repeatable, requiredForSubclasses }
+					{ iri, name, datatype, required: effectiveRequired, repeatable, requiredForSubclasses, severity: shownSeverity }
 				]
 			}));
 		}
@@ -1153,13 +1242,13 @@
 		applyVisibilityFilters();
 	}
 
-	async function handleConceptPropertySubmit(name: string, schemeIri: string, required: boolean, repeatable: boolean) {
+	async function handleConceptPropertySubmit(name: string, schemeIri: string, required: boolean, repeatable: boolean, severity: ShapeSeverity) {
 		if (!conceptPropertyModal) return;
 		const { classIri: classIriValue, field } = conceptPropertyModal;
 		if (field) {
-			await sparqlConnector.updateConceptProperty(classIriValue, field.iri, { name, schemeIri, required, repeatable });
+			await sparqlConnector.updateConceptProperty(classIriValue, field.iri, { name, schemeIri, required, repeatable, severity });
 		} else {
-			await sparqlConnector.insertConceptProperty(classIriValue, name, schemeIri, required, repeatable);
+			await sparqlConnector.insertConceptProperty(classIriValue, name, schemeIri, required, repeatable, severity);
 		}
 		conceptPropertyModal = null;
 		await reloadCanvasModelAfterWrite();
@@ -1458,6 +1547,10 @@
 	 *  needed) for an individual-involving relation, which has no `owl:ObjectProperty` to map. */
 	let editRelationSourceType = $state('');
 	let editRelationSourceTypeLoaded = $state(true);
+	/** The `sh:severity` of the relation being edited, read when the dialog opens. */
+	let editRelationSeverity = $state<ShapeSeverity>('violation');
+	/** Whether the relation being edited is declared `owl:FunctionalProperty`, read when the dialog opens. */
+	let editRelationFunctional = $state(false);
 
 	/** STORY-XXX: the class→class relation's currently-defined reverse relation (if any) as of when
 	 *  the Edit Relation dialog opened — fetched alongside `editRelationSourceType` in the same
@@ -1581,7 +1674,9 @@
 		sourceRelation: string,
 		defineReverse: boolean,
 		reverseName: string,
-		reverseSourceRelation: string
+		reverseSourceRelation: string,
+		severity: ShapeSeverity,
+		functional: boolean
 	) {
 		const target = editRelationTarget;
 		if (!target) return;
@@ -1594,10 +1689,11 @@
 			await sparqlConnector.updateObjectProperty(
 				edge.source,
 				propIri,
-				{ name, targetClassIri: targetIri, required, repeatable },
+				{ name, targetClassIri: targetIri, required, repeatable, severity },
 				{ kind, oldTargetClassIri }
 			);
 			await sparqlConnector.updateRelationSourceType(propIri, sourceRelation || null, namespaceBaseIri);
+			if (kind === 'specific') await applyFunctional(propIri, functional, namespaceBaseIri);
 
 			// STORY-XXX: reconcile the reverse relation against `editRelationReversePropIri` (the
 			// reverse defined as of when this dialog opened, if any) — see the plan's three-way split
@@ -1787,6 +1883,15 @@
 			? runLinkGates(lastFetchedSchema, formConcepts).filter((f) => f.elementIri === editEntityId)
 			: []
 	);
+	/** `owl:disjointWith` partners of the class being edited (ontologist STORY-504). */
+	const editEntityDisjoint = $derived(
+		editEntityId && lastFetchedSchema
+			? (disjointPartnersByClass(
+					lastFetchedSchema,
+					new Map(lastFetchedSchema.classes.map((c) => [c.iri, c.label]))
+				).get(editEntityId) ?? [])
+			: []
+	);
 	/** Most recent unfiltered `buildCanvasModel` output — the Export ERD source (STORY-159). */
 	let lastCanvasModel: CanvasModel | null = null;
 
@@ -1906,6 +2011,8 @@
 				void loadGenericRelationOptions();
 				editRelationSourceTypeLoaded = false;
 				editRelationSourceType = '';
+				editRelationSeverity = 'violation';
+				editRelationFunctional = isFunctionalIn(lastFetchedSchema, propIri);
 				editRelationReverseDefined = false;
 				editRelationReverseName = '';
 				editRelationReverseSourceType = '';
@@ -1913,9 +2020,11 @@
 				const namespaceBaseIri = nodeNamespaces.get(sourceClassIri) ?? activeNamespaceBaseIri();
 				void Promise.all([
 					sparqlConnector.fetchRelationSourceType(propIri, namespaceBaseIri),
-					sparqlConnector.fetchInverseRelation(propIri)
-				]).then(([sourceType, reverse]) => {
+					sparqlConnector.fetchInverseRelation(propIri),
+					sparqlConnector.fetchRelationSeverity(sourceClassIri, propIri)
+				]).then(([sourceType, reverse, relationSeverity]) => {
 					editRelationSourceType = sourceType ?? '';
+					editRelationSeverity = relationSeverity;
 					if (reverse) {
 						editRelationReverseDefined = true;
 						editRelationReverseName = reverse.name;
@@ -2273,16 +2382,22 @@
 		sourceRelation: string,
 		defineReverse: boolean,
 		reverseName: string,
-		reverseSourceRelation: string
+		reverseSourceRelation: string,
+		severity: ShapeSeverity,
+		functional: boolean
 	) {
 		if (!pendingRelationCreate?.source || !pendingRelationCreate?.target) return;
 		const { source, target } = pendingRelationCreate;
 		const { iri } = await sparqlConnector.insertObjectProperty(source, target, name, required, repeatable, {
-			kind
+			kind,
+			severity
 		});
 		if (sourceRelation) {
 			const namespaceBaseIri = nodeNamespaces.get(source) ?? activeNamespaceBaseIri();
 			await sparqlConnector.updateRelationSourceType(iri, sourceRelation, namespaceBaseIri);
+		}
+		if (kind === 'specific' && functional) {
+			await applyFunctional(iri, true, nodeNamespaces.get(source) ?? activeNamespaceBaseIri());
 		}
 		const edgeId = relationEdgeId(iri, source, target);
 		let newEdges: Edge[] = [
@@ -3663,6 +3778,10 @@
 			concepts={formConcepts}
 			initialConceptIri={lastClassConcepts.get(editingNode.data.classIri) ?? ''}
 			gateFindings={editEntityGateFindings}
+			disjointWith={editEntityDisjoint}
+			disjointCandidates={(lastFetchedSchema?.classes ?? []).map((c) => ({ iri: c.iri, label: c.label, kind: 'class' as const }))}
+			onAddDisjoint={(partner) => handleAddDisjoint(editingNode.data.classIri, partner)}
+			onRemoveDisjoint={(partner) => handleRemoveDisjoint(editingNode.data.classIri, partner)}
 			submitLabel="Save"
 			onCancel={() => (editEntityId = null)}
 			onSubmit={handleEditEntitySubmit}
@@ -3680,7 +3799,7 @@
 	}}
 >
 	{#if deletingNode}
-		{#if deleteEntityWarning && (deleteEntityWarning.externalReferences.length > 0 || deleteEntityWarning.subClassReferences.length > 0)}
+		{#if deleteEntityWarning && (deleteEntityWarning.externalReferences.length > 0 || deleteEntityWarning.subClassReferences.length > 0 || deleteEntityWarning.disjointReferences.length > 0)}
 			{#if deleteEntityWarning.externalReferences.length > 0}
 				<p>
 					Deleting <strong>{deletingNode.data.name}</strong> would leave these properties (owned by other
@@ -3699,6 +3818,17 @@
 				</p>
 				<ul class="warning-list">
 					{#each deleteEntityWarning.subClassReferences as ref (ref)}
+						<li>{extractLocalName(ref)}</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if deleteEntityWarning.disjointReferences.length > 0}
+				<p>
+					These classes are declared <code>owl:disjointWith</code> <strong>{deletingNode.data.name}</strong>;
+					that declaration would be removed:
+				</p>
+				<ul class="warning-list">
+					{#each deleteEntityWarning.disjointReferences as ref (ref)}
 						<li>{extractLocalName(ref)}</li>
 					{/each}
 				</ul>
@@ -3749,6 +3879,10 @@
 			initialRequired={attributeModal.attribute?.required}
 			initialRepeatable={attributeModal.attribute?.repeatable}
 			initialRequiredForSubclasses={attributeModal.attribute?.requiredForSubclasses}
+			initialSeverity={attributeModal.attribute?.severity ?? 'violation'}
+			initialFunctional={isFunctionalIn(lastFetchedSchema, attributeModal.attribute?.iri ?? '')}
+			initialFacets={attributeFacets}
+			shapeExtras={attributeShapeExtras}
 			initialSourceField={attributeSourceField}
 			initialGroupOnOneLine={attributeGroupOnOneLine}
 			initialDisplayAsChips={attributeDisplayAsChips}
@@ -3772,6 +3906,7 @@
 			initialSchemeIri={conceptPropertyModal.field?.valueSchemeIri}
 			initialRequired={conceptPropertyModal.field?.required}
 			initialRepeatable={conceptPropertyModal.field?.repeatable}
+			initialSeverity={conceptPropertyModal.field?.severity ?? 'violation'}
 			submitLabel={conceptPropertyModal.field ? 'Save' : 'Add concept property'}
 			onCancel={() => (conceptPropertyModal = null)}
 			onSubmit={handleConceptPropertySubmit}
@@ -3888,6 +4023,8 @@
 			{genericRelationOptions}
 			initialKind="generic"
 			allowSourceRelation={true}
+			allowSeverity={true}
+			allowFunctional={true}
 			allowReverseRelation={true}
 			onCancel={() => (pendingRelationCreate = null)}
 			onSubmit={handleCreateRelationSubmit}
@@ -3915,6 +4052,10 @@
 			initialKind={editingRelationView.kind}
 			showConstraints={editingRelationView.showConstraints}
 			allowSourceRelation={editingRelationView.edgeKind === 'class'}
+			allowSeverity={editingRelationView.edgeKind === 'class'}
+			initialSeverity={editRelationSeverity}
+			allowFunctional={editingRelationView.edgeKind === 'class'}
+			initialFunctional={editRelationFunctional}
 			initialSourceRelation={editRelationSourceType}
 			allowReverseRelation={editingRelationView.edgeKind === 'class'}
 			initialDefineReverse={editRelationReverseDefined}

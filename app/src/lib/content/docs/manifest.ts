@@ -288,11 +288,25 @@ const sectionMetas: DocSectionMeta[] = [
 		file: 'guide-knowledge-graph.md'
 	},
 	{
+		id: 'guide-modelling-rules',
+		title: 'Modelling Rules Guide',
+		category: 'Ontology Pipeline',
+		order: 105,
+		file: 'guide-modelling-rules.md'
+	},
+	{
 		id: 'vocabulary',
 		title: 'Vocabulary',
 		category: 'Ontology Pipeline',
 		order: 110,
 		file: 'vocabulary.md'
+	},
+	{
+		id: 'shacl-basics',
+		title: 'SHACL Basics and Constraint Support',
+		category: 'Ontology Pipeline',
+		order: 112,
+		file: 'shacl-basics.md'
 	},
 	{
 		id: 'skos-support',

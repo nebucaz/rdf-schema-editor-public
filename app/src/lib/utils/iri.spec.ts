@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { isSafeSparqlIri } from './sparql-safe';
 import {
 	classIri,
 	propertyIri,
@@ -6,6 +7,7 @@ import {
 	individualIri,
 	isValidIdentifierLocalName,
 	nodeShapeIri,
+	propertyShapeIri,
 	workspaceIri,
 	workspaceMembershipIri,
 	savedQueryIri,
@@ -127,6 +129,31 @@ describe('nodeShapeIri', () => {
 		expect(nodeShapeIri(classIri('Person'), 'http://example.org/gov/shapes')).toBe(
 			'http://example.org/gov/shapes#PersonShape'
 		);
+	});
+});
+
+describe('propertyShapeIri (STORY-498)', () => {
+	it('derives <base>#<Class>Shape-<propertyLocalName> from the class and property IRIs', () => {
+		expect(propertyShapeIri(classIri('Person'), propertyIri(classIri('Person'), 'first name'))).toBe(
+			`${SHAPES_NAMESPACE}PersonShape-personFirstName`
+		);
+	});
+
+	it('mints under an explicitly passed shapes base IRI', () => {
+		expect(
+			propertyShapeIri(classIri('Person'), 'http://example.org/gov/schema#manager', 'http://example.org/gov/shapes')
+		).toBe('http://example.org/gov/shapes#PersonShape-manager');
+	});
+
+	it('adds a -2, -3 ... suffix for a further shape on the same class and property', () => {
+		const args = [classIri('Person'), 'http://example.org/gov/schema#manager', 'http://example.org/gov/shapes'] as const;
+		expect(propertyShapeIri(...args, 1)).toBe('http://example.org/gov/shapes#PersonShape-manager');
+		expect(propertyShapeIri(...args, 2)).toBe('http://example.org/gov/shapes#PersonShape-manager-2');
+		expect(propertyShapeIri(...args, 3)).toBe('http://example.org/gov/shapes#PersonShape-manager-3');
+	});
+
+	it('mints an IRI that passes the SPARQL IRI guard', () => {
+		expect(isSafeSparqlIri(propertyShapeIri(classIri('Person'), propertyIri(classIri('Person'), 'x y')))).toBe(true);
 	});
 });
 

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import SeveritySelect from './SeveritySelect.svelte';
+	import type { ShapeSeverity } from '#lib/services/shape-severity.js';
+
 	interface TargetOption {
 		iri: string;
 		name: string;
@@ -67,6 +70,14 @@
 		/** The existing reverse relation's own `rse:sourceRelation` mapping, empty when unset.
 		 *  Ignored when `allowReverseRelation` is false. */
 		initialReverseSourceRelation?: string;
+		/** Shows the `sh:severity` picker — opt-in like `allowSourceRelation`: only the plain class→class "Relation" flow
+		 *  persists it (ontologist STORY-497). */
+		allowSeverity?: boolean;
+		initialSeverity?: ShapeSeverity;
+		/** Shows the "At most one value (functional)" checkbox (`owl:FunctionalProperty`, ontologist STORY-505) — opt-in
+		 *  like `allowSeverity`: only the plain class→class "Relation" flow persists it. */
+		allowFunctional?: boolean;
+		initialFunctional?: boolean;
 		onSubmit: (
 			name: string,
 			targetIri: string,
@@ -76,7 +87,9 @@
 			sourceRelation: string,
 			defineReverse: boolean,
 			reverseName: string,
-			reverseSourceRelation: string
+			reverseSourceRelation: string,
+			severity: ShapeSeverity,
+			functional: boolean
 		) => Promise<void>;
 		onCancel: () => void;
 	}
@@ -99,6 +112,10 @@
 		initialDefineReverse = false,
 		initialReverseName = '',
 		initialReverseSourceRelation = '',
+		allowSeverity = false,
+		initialSeverity = 'violation',
+		allowFunctional = false,
+		initialFunctional = false,
 		onSubmit,
 		onCancel
 	}: Props = $props();
@@ -112,6 +129,8 @@
 	let reverseName = $state(initialReverseName);
 	let reverseSourceRelation = $state(initialReverseSourceRelation);
 	let kind = $state<RelationKind>(initialKind);
+	let severity = $state<ShapeSeverity>(initialSeverity);
+	let functional = $state(initialFunctional);
 	let error = $state<string | null>(null);
 	let success = $state(false);
 	let submitting = $state(false);
@@ -153,7 +172,9 @@
 				sourceRelation.trim(),
 				allowReverseRelation && kind === 'specific' && defineReverse,
 				reverseName.trim(),
-				reverseSourceRelation.trim()
+				reverseSourceRelation.trim(),
+				severity,
+				allowFunctional && kind === 'specific' && functional
 			);
 			success = true;
 		} catch (err) {
@@ -225,6 +246,18 @@
 			<input type="checkbox" bind:checked={repeatable} onchange={clearSuccess} />
 			Repeatable (allows multiple values)
 		</label>
+	{/if}
+	{#if allowSeverity}
+		<SeveritySelect bind:value={severity} />
+	{/if}
+	{#if allowFunctional && kind === 'specific'}
+		<label class="checkbox">
+			<input type="checkbox" bind:checked={functional} onchange={clearSuccess} />
+			At most one value (functional)
+		</label>
+		<p class="hint">
+			Declares <code>owl:FunctionalProperty</code>. The check on data is <code>sh:maxCount 1</code>; this app does no reasoning from the declaration.
+		</p>
 	{/if}
 	{#if allowSourceRelation}
 		<label>

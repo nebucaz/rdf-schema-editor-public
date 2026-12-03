@@ -11,13 +11,11 @@ import (
 )
 
 func TestReconcileReopensAServiceNowResolvedIssueAndFlagsAFollowUp(t *testing.T) {
-	i := sample()
+	i := perIndividual(sample())
 	i.Status, i.ResolvedBy = StatusResolved, ServiceNowUser
 	_ = i.AddTicket(Ticket{CorrelationID: i.ID, Number: "INC1", State: "6"})
-	i.ID = "aaaaaaaaaaaaaaaa"
-	i.Tickets[0].CorrelationID = i.ID
 	repo := newMemRepo(i)
-	if _, err := Reconcile(context.Background(), repo, []validation.Violation{viol(i.ID)}, nil, "u", "U", t2); err != nil {
+	if _, err := Reconcile(context.Background(), repo, []validation.Violation{violFor("ffffffffffffffff", i.IndividualIri)}, nil, "u", "U", t2); err != nil {
 		t.Fatal(err)
 	}
 	got := repo.byID[i.ID]
@@ -27,10 +25,10 @@ func TestReconcileReopensAServiceNowResolvedIssueAndFlagsAFollowUp(t *testing.T)
 }
 
 func TestReconcileDoesNotFlagAFollowUpForASystemResolvedIssue(t *testing.T) {
-	i := sample()
+	i := perIndividual(sample())
 	i.Status, i.ResolvedBy = StatusResolved, SystemUser
 	repo := newMemRepo(i)
-	if _, err := Reconcile(context.Background(), repo, []validation.Violation{viol(i.ID)}, nil, "u", "U", t2); err != nil {
+	if _, err := Reconcile(context.Background(), repo, []validation.Violation{violFor("ffffffffffffffff", i.IndividualIri)}, nil, "u", "U", t2); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.byID[i.ID]; got.Status != StatusOpen || got.FollowUpNeeded {

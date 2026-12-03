@@ -134,11 +134,10 @@ func (s *Service) Report(ctx context.Context) (Report, error) {
 		if i.LastSeenAt != rec.At {
 			continue
 		}
-		rep.Violations = append(rep.Violations, validation.Violation{
-			ID: i.ID, IndividualIri: i.IndividualIri, IndividualLabel: i.IndividualLabel, TypeIri: i.TypeIri, Path: i.Path,
-			Constraint: i.Constraint, Message: i.Message, RuleId: i.RuleId, QualityDimension: i.QualityDimension, ShapeIri: i.ShapeIri, Value: i.Value,
-		})
-		rep.Issues = append(rep.Issues, Outcome{FindingID: i.ID, IssueID: i.ID, Status: i.Status, Assignee: i.Assignee, ExternalURL: ExternalURL(s.urlTemplate, i.ExternalID)})
+		for _, f := range FindingsOf(i) {
+			rep.Violations = append(rep.Violations, f.Violation(i))
+			rep.Issues = append(rep.Issues, Outcome{FindingID: f.ID, IssueID: i.ID, Status: i.Status, Assignee: i.Assignee, ExternalURL: ExternalURL(s.urlTemplate, i.ExternalID)})
+		}
 	}
 	return rep, nil
 }
@@ -204,6 +203,7 @@ func (s *Service) Patch(ctx context.Context, id string, p Patch, by Actor, at st
 	if p.ExternalID != nil {
 		i.ExternalID = strings.TrimSpace(*p.ExternalID)
 	}
+	i.NewFindings = false // a user has looked at the issue
 	i.UpdatedBy, i.UpdatedByName, i.UpdatedAt = by.Sub, by.DisplayName, at
 	if err := s.store.Update(ctx, i); err != nil {
 		return Issue{}, err

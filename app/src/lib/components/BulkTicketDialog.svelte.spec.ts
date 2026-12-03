@@ -107,3 +107,29 @@ describe('BulkTicketDialog (STORY-403)', () => {
 		expect((screen.getByRole('button', { name: /^Create/ }) as HTMLButtonElement).disabled).toBe(true);
 	});
 });
+
+describe('BulkTicketDialog severity (ontologist STORY-496)', () => {
+	const skipped = { ...plan, skippedBySeverity: { warning: 2, info: 1 } };
+
+	it('says how many warnings and infos were left out and offers to include them', async () => {
+		const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body));
+			return new Response(JSON.stringify(body.includeLowerSeverity ? plan : skipped), { status: 200 });
+		});
+		vi.stubGlobal('fetch', fetchFn);
+		mount();
+		await screen.findByText('Fix Alice');
+		expect(screen.getByText(/3 left out: 2 warning, 1 info/)).toBeTruthy();
+		await fireEvent.click(screen.getByRole('checkbox', { name: /Include warnings and infos/ }));
+		await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+		expect(JSON.parse(String(fetchFn.mock.calls[1][1]?.body))).toMatchObject({ includeLowerSeverity: true });
+		expect(JSON.parse(String(fetchFn.mock.calls[0][1]?.body)).includeLowerSeverity).toBeUndefined();
+	});
+
+	it('shows no checkbox when nothing was left out', async () => {
+		serve();
+		mount();
+		await screen.findByText('Fix Alice');
+		expect(screen.queryByRole('checkbox')).toBeNull();
+	});
+});

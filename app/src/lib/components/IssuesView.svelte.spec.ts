@@ -33,6 +33,8 @@ function issue(over: Partial<Issue> = {}): Issue {
 		updatedByName: '',
 		updatedAt: '',
 		lastSeenAt: '',
+		findings: [],
+		newFindings: false,
 		tickets: [],
 		serviceNowAssignee: '',
 		serviceNowGroup: '',
@@ -272,3 +274,19 @@ describe('IssuesView tickets (STORY-403)', () => {
 	});
 });
 
+
+describe('IssuesView severity (ontologist STORY-496)', () => {
+	it('shows a badge for a warning or info issue and none for a violation', async () => {
+		serve(() => ({
+			issues: [
+				issue({ id: 'aaaaaaaaaaaaaaaa', message: 'hard rule' }),
+				issue({ id: 'bbbbbbbbbbbbbbbb', message: 'soft rule', severity: 'warning' }),
+				issue({ id: 'cccccccccccccccc', message: 'hint rule', severity: 'info' })
+			],
+			total: 3
+		}));
+		render(IssuesView, { props: { currentUser: null } });
+		await screen.findByText(/hard rule/);
+		expect([...document.querySelectorAll('.severity-chip')].map((c) => c.textContent)).toEqual(['Warning', 'Info']);
+	});
+});

@@ -28,7 +28,23 @@ export interface Ticket {
 /** Ticket sync state of an issue; `none` (or empty) is an issue without a ticket. */
 export type SyncState = 'none' | 'pending' | 'synced' | 'error';
 
-/** One stored issue (`backend/internal/issues/store.go`'s `Issue`); `id` is the finding id. */
+/** One finding listed on an issue (`issues.FindingSnapshot`); `id` is the finding id. */
+export interface IssueFinding {
+	id: string;
+	typeIri: string;
+	ruleId: string;
+	shapeIri: string;
+	path: string;
+	constraint: string;
+	message: string;
+	qualityDimension: string;
+	severity?: 'warning' | 'info';
+	value?: string;
+}
+
+/** One stored issue (`backend/internal/issues/store.go`'s `Issue`): one per individual (spec/issue-per-identity),
+ *  `id` is derived from the individual and `findings` lists every finding of the latest run. The fields from
+ *  `typeIri` to `severity` describe the first, most severe finding. */
 export interface Issue {
 	id: string;
 	individualIri: string;
@@ -40,6 +56,8 @@ export interface Issue {
 	individualLabel: string;
 	message: string;
 	qualityDimension: string;
+	/** `warning` or `info`; absent means Violation (see `ValidationFinding.severity`). */
+	severity?: 'warning' | 'info';
 	status: IssueStatus;
 	/** `system` when the backend resolved it because the finding was gone. */
 	resolvedBy: string;
@@ -54,6 +72,10 @@ export interface Issue {
 	updatedByName: string;
 	updatedAt: string;
 	lastSeenAt: string;
+	/** Every finding of the individual as of the latest run, most severe first. */
+	findings: IssueFinding[];
+	/** A finding appeared on an issue a user had resolved, which re-opened it; a user's next change clears it. */
+	newFindings: boolean;
 	/** Ticket history, oldest first; empty without a ticket. */
 	tickets: Ticket[];
 	/** Written by the ServiceNow sync only; display text of the assignee there. */

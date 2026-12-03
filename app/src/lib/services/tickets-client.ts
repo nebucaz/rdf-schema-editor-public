@@ -13,6 +13,8 @@ export interface TicketSelection {
 	assignee?: string;
 	ruleId?: string;
 	individualIri?: string;
+	/** Also take issues whose finding is only a warning or an info; bulk creation leaves them out by default. */
+	includeLowerSeverity?: boolean;
 }
 
 /** What a dry-run plans for one issue. */
@@ -52,6 +54,8 @@ export interface TicketRun {
 	/** The most tickets one run creates. */
 	cap: number;
 	items: BulkItem[];
+	/** Issues left out because their severity is `warning` or `info`; empty when none. */
+	skippedBySeverity?: { warning?: number; info?: number };
 }
 
 /** The answer of one sync pass (`issues.SyncReport`). */
@@ -71,8 +75,10 @@ function post<T>(fetchFn: typeof fetch, path: string, body: unknown, what: strin
 
 /** Only the declared selection fields travel, whatever the caller's object carries. */
 function selectionBody(sel: TicketSelection): TicketSelection {
-	const { ids, status, assignee, ruleId, individualIri } = sel;
-	return Object.fromEntries(Object.entries({ ids, status, assignee, ruleId, individualIri }).filter(([, v]) => v !== undefined));
+	const { ids, status, assignee, ruleId, individualIri, includeLowerSeverity } = sel;
+	return Object.fromEntries(
+		Object.entries({ ids, status, assignee, ruleId, individualIri, includeLowerSeverity: includeLowerSeverity || undefined }).filter(([, v]) => v !== undefined)
+	);
 }
 
 /** Opens the ServiceNow ticket of one issue (`POST /issues/{id}/ticket`); the updated issue comes back. */

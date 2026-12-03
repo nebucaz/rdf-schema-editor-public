@@ -19,6 +19,33 @@ export interface ValidationFinding {
 	shapeIri: string;
 	/** The offending value; absent for minCount/maxCount and for a sh:sparql row without `?value`. */
 	value?: string;
+	/** `warning` or `info` (`sh:severity`); absent means Violation, the SHACL default. Not part of the finding id or `findingKey`. */
+	severity?: FindingSeverity;
+	/** IRI of the SHACL constraint component behind `constraint` (`sh:MinCountConstraintComponent`, ...), set by the engine. */
+	sourceConstraintComponent?: string;
+}
+
+/** What the engine sends: Violation is the absence of the field. */
+export type FindingSeverity = 'warning' | 'info';
+
+/** Severity as shown and filtered: the three SHACL levels, most serious first. */
+export type SeverityLevel = 'violation' | 'warning' | 'info';
+export const SEVERITY_LEVELS: readonly SeverityLevel[] = ['violation', 'warning', 'info'];
+
+const SH = 'http://www.w3.org/ns/shacl#';
+
+/** Maps a `sh:severity` value to what a finding carries, like the engine's `validation.ParseSeverity`
+ *  (vectors: `backend/testdata/golden/severity.json`). An unknown value is `known: false`: the finding stays a violation. */
+export function parseSeverity(iri: string): { severity: FindingSeverity | ''; known: boolean } {
+	if (iri === '' || iri === `${SH}Violation`) return { severity: '', known: true };
+	if (iri === `${SH}Warning`) return { severity: 'warning', known: true };
+	if (iri === `${SH}Info`) return { severity: 'info', known: true };
+	return { severity: '', known: false };
+}
+
+/** The level of a finding; a missing or unrecognised value is a violation. */
+export function severityLevel(f: { severity?: string }): SeverityLevel {
+	return f.severity === 'warning' || f.severity === 'info' ? f.severity : 'violation';
 }
 
 export type ReportView = 'identity' | 'rule' | 'dimension' | 'none';
@@ -34,6 +61,8 @@ export interface ReportSummary {
 	identities: number;
 	byRule: { ruleId: string; count: number }[];
 	byDimension: { dimension: string; count: number }[];
+	/** Findings per severity level; `warning` and `info` only appear when a shape sets `sh:severity`. */
+	bySeverity: Record<SeverityLevel, number>;
 }
 
 export interface ValueCell {
@@ -88,7 +117,12 @@ export function summarize(findings: ValidationFinding[]): ReportSummary {
 		findings: findings.length,
 		identities: new Set(findings.map((f) => f.individualIri)).size,
 		byRule: counts(findings.map((f) => f.ruleId?.trim() ?? '')).map(({ key, count }) => ({ ruleId: key, count })),
-		byDimension: counts(findings.map((f) => f.qualityDimension?.trim() ?? '')).map(({ key, count }) => ({ dimension: key, count }))
+		byDimension: counts(findings.map((f) => f.qualityDimension?.trim() ?? '')).map(({ key, count }) => ({ dimension: key, count })),
+		bySeverity: {
+			violation: findings.filter((f) => severityLevel(f) === 'violation').length,
+			warning: findings.filter((f) => severityLevel(f) === 'warning').length,
+			info: findings.filter((f) => severityLevel(f) === 'info').length
+		}
 	};
 }
 
@@ -104,4 +138,10 @@ export function valueCell(f: ValidationFinding): ValueCell {
 /** The stable key of a finding: never the value, the message or the label. */
 export function findingKey(f: ValidationFinding): string {
 	return [f.individualIri, f.ruleId, f.path, f.constraint].join('\u0000');
+}
+
+/** The findings of the chosen severity levels; an empty or complete selection shows everything (the default). */
+export function filterBySeverity<T extends { severity?: string }>(findings: T[], levels: ReadonlySet<SeverityLevel>): T[] {
+	if (levels.size === 0 || levels.size === SEVERITY_LEVELS.length) return findings;
+	return findings.filter((f) => levels.has(severityLevel(f)));
 }

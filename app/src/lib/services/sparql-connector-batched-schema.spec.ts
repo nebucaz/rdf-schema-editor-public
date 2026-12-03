@@ -20,7 +20,7 @@ interface NsData {
 	dtProps: { p: string; label?: string; domain: string; range: string }[];
 	objProps: { p: string; label?: string; domain: string; range: string; reverseOf?: string }[];
 	subClassOf: { sub: string; sup: string }[];
-	shapes: { path: string; min?: number; max?: number; rfs?: boolean; scheme?: string; name?: string; target?: string }[];
+	shapes: { path: string; min?: number; max?: number; rfs?: boolean; severity?: string; scheme?: string; name?: string; target?: string }[];
 	labelRequired: { cls: string; min?: number }[];
 	inConstraints: { cls: string; path: string; value: string; isIri?: boolean }[];
 	/** Generic-relation rows whose shape lives in this namespace's shapes graph. */
@@ -46,8 +46,8 @@ const DATA: NsData[] = [
 		],
 		subClassOf: [{ sub: 'http://example.org/a#Team', sup: 'http://example.org/a#Person' }],
 		shapes: [
-			{ path: 'http://example.org/a#name', min: 1, max: 1 },
-			{ path: 'http://example.org/a#memberOf', min: 0 },
+			{ path: 'http://example.org/a#name', min: 1, max: 1, severity: 'http://www.w3.org/ns/shacl#Warning' },
+			{ path: 'http://example.org/a#memberOf', min: 0, severity: 'http://www.w3.org/ns/shacl#Info' },
 			// A concept property: a sh:property with the rse:valueScheme marker, no sh:class and no range.
 			{ path: 'http://example.org/a#personStage', min: 1, max: 1, scheme: 'http://example.org/core/vocab#Lifecycle', name: 'stage', target: 'http://example.org/a#Person' }
 		],
@@ -112,7 +112,7 @@ function legacyMock() {
 		if (q.includes('SELECT ?path ?minCount ?maxCount ?requiredForSubclasses'))
 			return json(
 				d.shapes.map((s) => ({
-					path: uri(s.path), ...opt('minCount', s.min), ...opt('maxCount', s.max), ...opt('requiredForSubclasses', s.rfs),
+					path: uri(s.path), ...opt('minCount', s.min), ...opt('maxCount', s.max), ...opt('requiredForSubclasses', s.rfs), ...(s.severity ? { severity: uri(s.severity) } : {}),
 					...(s.scheme ? { valueScheme: uri(s.scheme), psName: lit(s.name!), psTarget: uri(s.target!) } : {})
 				}))
 			);
@@ -155,7 +155,7 @@ function batchedMock() {
 		}
 		if (q.includes('SELECT ?g ?path ?minCount'))
 			return all(shapesGraph, (d) => d.shapes, (s) => ({
-				path: uri(s.path), ...opt('minCount', s.min), ...opt('maxCount', s.max), ...opt('requiredForSubclasses', s.rfs),
+				path: uri(s.path), ...opt('minCount', s.min), ...opt('maxCount', s.max), ...opt('requiredForSubclasses', s.rfs), ...(s.severity ? { severity: uri(s.severity) } : {}),
 				...(s.scheme ? { valueScheme: uri(s.scheme), psName: lit(s.name!), target: uri(s.target!), shape: uri(`${s.target}Shape`) } : {})
 			}));
 		if (q.includes('SELECT ?g ?sub ?super')) return all(schemaGraph, (d) => d.subClassOf, (s) => ({ sub: uri(s.sub), super: uri(s.sup) }));
@@ -195,6 +195,16 @@ describe('SparqlConnector.fetchSchemaBatched (reduce-requests STORY-298)', () =>
 			[BASES[0], true],
 			[BASES[1], false]
 		]);
+	});
+
+	it('puts sh:severity on the property of its shape and nowhere else (ontologist STORY-497)', async () => {
+		vi.stubGlobal('fetch', batchedMock());
+		const batched = await new SparqlConnector('/api/sparql').fetchSchemaBatched(namespaces);
+		expect(batched.datatypeProperties.map((p) => [p.iri, p.severity])).toEqual([
+			['http://example.org/a#name', 'warning'],
+			['http://example.org/b#name', undefined]
+		]);
+		expect(batched.objectProperties.find((p) => p.iri === 'http://example.org/a#memberOf')?.severity).toBe('info');
 	});
 
 	it('keeps same-named classes of different namespaces distinct and tagged with their own namespace', async () => {

@@ -313,3 +313,56 @@ func TestSelectionByFilterUsesTheStoreFilter(t *testing.T) {
 		t.Error("the filter did not reach the store query")
 	}
 }
+
+func TestBulkSkipsWarningAndInfoUnlessAsked(t *testing.T) {
+	all := ids(4)
+	extras := map[string]map[string]string{all[1]: {"severity": "warning"}, all[2]: {"severity": "info"}, all[3]: {"severity": "warning"}}
+	mk := func() (*multiGraph, *fakeCreator) {
+		c := newCreator()
+		c.routing.UnroutedReason = ""
+		return graphOf(extras, 4), c
+	}
+
+	g, c := mk()
+	run, err := bulkService(g, c, 25).PlanTickets(context.Background(), TicketSelection{IDs: all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := byID(run.Items)
+	if m[all[0]].Action != TicketActionCreate {
+		t.Errorf("violation = %+v", m[all[0]])
+	}
+	for _, id := range all[1:] {
+		if m[id].Action != TicketActionSkip || !strings.Contains(m[id].Reason, "Severity") {
+			t.Errorf("%s = %+v", id, m[id])
+		}
+	}
+	if run.SkippedBySeverity["warning"] != 2 || run.SkippedBySeverity["info"] != 1 {
+		t.Errorf("skipped counts = %v", run.SkippedBySeverity)
+	}
+
+	// A real run creates only the violation and reports the skips as skipped.
+	g, c = mk()
+	real, err := bulkService(g, c, 25).CreateTickets(context.Background(), TicketSelection{IDs: all}, Actor{Sub: "u"}, "2026-01-01T00:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.created) != 1 || byID(real.Items)[all[1]].Result != TicketResultSkipped || real.SkippedBySeverity["warning"] != 2 {
+		t.Errorf("created %d, run = %+v", len(c.created), real)
+	}
+
+	// The setting turns the rule off; nothing is counted as skipped.
+	g, c = mk()
+	run, err = bulkService(g, c, 25).PlanTickets(context.Background(), TicketSelection{IDs: all, IncludeLowerSeverity: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range run.Items {
+		if it.Action != TicketActionCreate {
+			t.Errorf("item = %+v", it)
+		}
+	}
+	if len(run.SkippedBySeverity) != 0 {
+		t.Errorf("skipped counts = %v", run.SkippedBySeverity)
+	}
+}

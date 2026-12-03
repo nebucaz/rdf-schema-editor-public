@@ -1,0 +1,11 @@
+{
+  "description": "sh:qualifiedValueShape counts (ontologist STORY-512). 'total' values of the path; the first conformingValues.length of them conform to the inner shape. min/max are sh:qualifiedMinCount/MaxCount; 'findings' is how many of the two count constraints fail. Go engine; the Vitest spec restates the count rule from the SHACL book.",
+  "cases": [
+    { "name": "within the range", "Min": 1, "Max": 2, "total": 3, "conformingValues": ["a", "b"], "findings": 0 },
+    { "name": "below the minimum", "Min": 2, "Max": null, "total": 3, "conformingValues": ["a"], "findings": 1 },
+    { "name": "above the maximum", "Min": null, "Max": 1, "total": 3, "conformingValues": ["a", "b"], "findings": 1 },
+    { "name": "no values and no minimum", "Min": null, "Max": 1, "total": 0, "conformingValues": [], "findings": 0 },
+    { "name": "no values below the minimum", "Min": 1, "Max": null, "total": 0, "conformingValues": [], "findings": 1 },
+    { "name": "above an equal minimum and maximum", "Min": 3, "Max": 3, "total": 4, "conformingValues": ["a", "b", "c", "d"], "findings": 1 }
+  ]
+}

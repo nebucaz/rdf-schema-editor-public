@@ -75,6 +75,13 @@ These follow the SKOS reference and the qSKOS quality criteria. Where a rule is 
 - **Duplicate notation** (info): one notation used by two concepts of a scheme; unique notation is a convention of this app.
 - **Type disjointness** (warning): one IRI used as both a concept and a scheme, or a collection and a concept or scheme (SKOS S9, S37). **Collection member invalid** (warning): a collection holds something that is neither a concept nor a collection of the vocabulary.
 
+## OWL axiom gates
+
+These compare what is written down; the app infers nothing from an axiom.
+
+- **Individual in disjoint classes** (warning): an individual is typed with two classes declared `owl:disjointWith` each other (see **Disjoint with** in the [Entity Form](entity-form)). Only the types written on the individual count, so a subclass of one of the classes is not followed. Silent when no disjointness is declared.
+- **Functional property without `sh:maxCount 1`** (warning): a property declared functional (**At most one value** on the [Attribute Form](attribute-form) or [Relation Form](relation-form)) whose shape still allows several values. The same finding as info: a property with `sh:maxCount 1` that is not declared functional, reported only once another property declares it.
+
 ## Governance gates
 
 - **Core namespace without steward, authority or version** (warning): name them on the Governance page. Silent when no namespace is the core vocabulary.

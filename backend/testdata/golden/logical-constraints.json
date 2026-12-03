@@ -1,0 +1,17 @@
+{
+  "description": "sh:not / sh:and / sh:xone over simple inner shapes (ontologist STORY-511). 'cases' run the Go engine on path p; 'nodeKind' vectors are the node-kind rule the inner shapes use (Go nodeKinds, TS nodeKindAllows).",
+  "nodeKind": [
+    { "kind": "IRI", "value": "iri", "allowed": true },
+    { "kind": "IRI", "value": "literal", "allowed": false },
+    { "kind": "IRIOrLiteral", "value": "literal", "allowed": true },
+    { "kind": "Literal", "value": "blank", "allowed": false }
+  ],
+  "cases": [
+    { "name": "not: literal is not an IRI", "kind": "not", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#IRI" } ], "values": [ { "value": "x", "datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 0 },
+    { "name": "not: an IRI matches and fails", "kind": "not", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#IRI" } ], "values": [ { "value": "http://x/a", "iri": true } ], "findings": 1 },
+    { "name": "and: integer literal passes both", "kind": "and", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#Literal" }, { "datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "values": [ { "value": "3", "datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "findings": 0 },
+    { "name": "and: string fails the datatype", "kind": "and", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#Literal" }, { "datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "values": [ { "value": "3", "datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 1 },
+    { "name": "xone: exactly one of IRI or literal", "kind": "xone", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#IRI" }, { "nodeKind": "http://www.w3.org/ns/shacl#Literal" } ], "values": [ { "value": "http://x/a", "iri": true }, { "value": "x", "datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 0 },
+    { "name": "xone: both shapes match", "kind": "xone", "shapes": [ { "nodeKind": "http://www.w3.org/ns/shacl#IRI" }, { "nodeKind": "http://www.w3.org/ns/shacl#IRIOrLiteral" } ], "values": [ { "value": "http://x/a", "iri": true } ], "findings": 1 }
+  ]
+}

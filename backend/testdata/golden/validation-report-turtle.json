@@ -1,0 +1,167 @@
+{
+  "description": "Validation report as sh:ValidationReport (ontologist STORY-509). 'components' maps a finding's constraint kind to its SHACL constraint component (Go: validation.ConstraintComponentIri). 'export' is a small report with the exact Turtle reportToTurtle writes (Vitest); Go checks the components of its findings agree with the engine.",
+  "components": [
+    {
+      "constraint": "minCount",
+      "component": "http://www.w3.org/ns/shacl#MinCountConstraintComponent"
+    },
+    {
+      "constraint": "maxCount",
+      "component": "http://www.w3.org/ns/shacl#MaxCountConstraintComponent"
+    },
+    {
+      "constraint": "datatype",
+      "component": "http://www.w3.org/ns/shacl#DatatypeConstraintComponent"
+    },
+    {
+      "constraint": "class",
+      "component": "http://www.w3.org/ns/shacl#ClassConstraintComponent"
+    },
+    {
+      "constraint": "nodeKind",
+      "component": "http://www.w3.org/ns/shacl#NodeKindConstraintComponent"
+    },
+    {
+      "constraint": "in",
+      "component": "http://www.w3.org/ns/shacl#InConstraintComponent"
+    },
+    {
+      "constraint": "minLength",
+      "component": "http://www.w3.org/ns/shacl#MinLengthConstraintComponent"
+    },
+    {
+      "constraint": "maxLength",
+      "component": "http://www.w3.org/ns/shacl#MaxLengthConstraintComponent"
+    },
+    {
+      "constraint": "pattern",
+      "component": "http://www.w3.org/ns/shacl#PatternConstraintComponent"
+    },
+    {
+      "constraint": "minInclusive",
+      "component": "http://www.w3.org/ns/shacl#MinInclusiveConstraintComponent"
+    },
+    {
+      "constraint": "maxInclusive",
+      "component": "http://www.w3.org/ns/shacl#MaxInclusiveConstraintComponent"
+    },
+    {
+      "constraint": "minExclusive",
+      "component": "http://www.w3.org/ns/shacl#MinExclusiveConstraintComponent"
+    },
+    {
+      "constraint": "maxExclusive",
+      "component": "http://www.w3.org/ns/shacl#MaxExclusiveConstraintComponent"
+    },
+    {
+      "constraint": "languageIn",
+      "component": "http://www.w3.org/ns/shacl#LanguageInConstraintComponent"
+    },
+    {
+      "constraint": "uniqueLang",
+      "component": "http://www.w3.org/ns/shacl#UniqueLangConstraintComponent"
+    },
+    {
+      "constraint": "sparql",
+      "component": "http://www.w3.org/ns/shacl#SPARQLConstraintComponent"
+    },
+    {
+      "constraint": "equals",
+      "component": "http://www.w3.org/ns/shacl#EqualsConstraintComponent"
+    },
+    {
+      "constraint": "disjoint",
+      "component": "http://www.w3.org/ns/shacl#DisjointConstraintComponent"
+    },
+    {
+      "constraint": "lessThan",
+      "component": "http://www.w3.org/ns/shacl#LessThanConstraintComponent"
+    },
+    {
+      "constraint": "lessThanOrEquals",
+      "component": "http://www.w3.org/ns/shacl#LessThanOrEqualsConstraintComponent"
+    },
+    {
+      "constraint": "not",
+      "component": "http://www.w3.org/ns/shacl#NotConstraintComponent"
+    },
+    {
+      "constraint": "and",
+      "component": "http://www.w3.org/ns/shacl#AndConstraintComponent"
+    },
+    {
+      "constraint": "xone",
+      "component": "http://www.w3.org/ns/shacl#XoneConstraintComponent"
+    },
+    {
+      "constraint": "node",
+      "component": "http://www.w3.org/ns/shacl#NodeConstraintComponent"
+    },
+    {
+      "constraint": "qualifiedMinCount",
+      "component": "http://www.w3.org/ns/shacl#QualifiedMinCountConstraintComponent"
+    },
+    {
+      "constraint": "qualifiedMaxCount",
+      "component": "http://www.w3.org/ns/shacl#QualifiedMaxCountConstraintComponent"
+    }
+  ],
+  "export": {
+    "runAt": "2026-11-13T09:30:00.000Z",
+    "appVersion": "1.0.0",
+    "notChecked": [
+      {
+        "shapeIri": "http://example.org/shapes#PersonShape",
+        "ruleId": "rule-9",
+        "construct": "sh:equals",
+        "reason": "not evaluated by the validation engine"
+      }
+    ],
+    "findings": [
+      {
+        "id": "f1",
+        "individualIri": "http://example.org/ns#bob",
+        "individualLabel": "Bob",
+        "typeIri": "http://example.org/ns#Person",
+        "path": "http://example.org/ns#name",
+        "constraint": "minCount",
+        "message": "expected at least 1 value(s)",
+        "ruleId": "rule-1",
+        "qualityDimension": "completeness",
+        "shapeIri": "http://example.org/shapes#PersonShape",
+        "sourceConstraintComponent": "http://www.w3.org/ns/shacl#MinCountConstraintComponent"
+      },
+      {
+        "id": "f2",
+        "individualIri": "http://example.org/ns#alice",
+        "individualLabel": "Alice",
+        "typeIri": "http://example.org/ns#Person",
+        "path": "http://example.org/ns#nick",
+        "constraint": "maxLength",
+        "message": "too \"long\"\nline two",
+        "ruleId": "rule-2",
+        "qualityDimension": "validity",
+        "shapeIri": "http://example.org/shapes#PersonShape",
+        "value": "Alice the \"Great\"",
+        "severity": "warning",
+        "sourceConstraintComponent": "http://www.w3.org/ns/shacl#MaxLengthConstraintComponent"
+      },
+      {
+        "id": "f3",
+        "individualIri": "http://example.org/ns#alice",
+        "individualLabel": "Alice",
+        "typeIri": "http://example.org/ns#Person",
+        "path": "http://example.org/ns#employer",
+        "constraint": "class",
+        "message": "expected a Company",
+        "ruleId": "rule-3",
+        "qualityDimension": "validity",
+        "shapeIri": "",
+        "value": "http://example.org/ns#acme",
+        "severity": "info",
+        "sourceConstraintComponent": "http://www.w3.org/ns/shacl#ClassConstraintComponent"
+      }
+    ],
+    "expectedTurtle": "# SHACL validation report\n# Run: 2026-11-13T09:30:00.000Z\n# App version: 1.0.0\n# Not checked (not part of the results below):\n#   sh:equals | rule rule-9 | shape http://example.org/shapes#PersonShape | not evaluated by the validation engine\n\n@prefix sh: <http://www.w3.org/ns/shacl#> .\n\n_:report a sh:ValidationReport ;\n    sh:conforms false\n    ; sh:result _:result1\n    ; sh:result _:result2\n    ; sh:result _:result3\n    .\n\n_:result1\n    a sh:ValidationResult\n    ; sh:focusNode <http://example.org/ns#alice>\n    ; sh:resultPath <http://example.org/ns#employer>\n    ; sh:value <http://example.org/ns#acme>\n    ; sh:sourceConstraintComponent sh:ClassConstraintComponent\n    ; sh:resultMessage \"expected a Company\"\n    ; sh:resultSeverity sh:Info\n    .\n\n_:result2\n    a sh:ValidationResult\n    ; sh:focusNode <http://example.org/ns#alice>\n    ; sh:resultPath <http://example.org/ns#nick>\n    ; sh:value \"Alice the \\\"Great\\\"\"\n    ; sh:sourceShape <http://example.org/shapes#PersonShape>\n    ; sh:sourceConstraintComponent sh:MaxLengthConstraintComponent\n    ; sh:resultMessage \"too \\\"long\\\"\\nline two\"\n    ; sh:resultSeverity sh:Warning\n    .\n\n_:result3\n    a sh:ValidationResult\n    ; sh:focusNode <http://example.org/ns#bob>\n    ; sh:resultPath <http://example.org/ns#name>\n    ; sh:sourceShape <http://example.org/shapes#PersonShape>\n    ; sh:sourceConstraintComponent sh:MinCountConstraintComponent\n    ; sh:resultMessage \"expected at least 1 value(s)\"\n    ; sh:resultSeverity sh:Violation\n    .\n"
+  }
+}

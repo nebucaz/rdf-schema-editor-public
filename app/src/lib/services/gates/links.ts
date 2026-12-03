@@ -15,8 +15,15 @@ export function gateFindingLink(finding: GateFinding, schema: FetchedSchema): st
 	if ((finding.stage === 'taxonomy' || finding.stage === 'thesaurus') && !schema.classes.some((c) => c.iri === iri)) return conceptLink;
 	// A finding about a property (concept property or relation): open the class that carries it.
 	const propertyOwner =
-		schema.conceptProperties?.find((p) => p.iri === iri)?.domain ?? schema.objectProperties.find((p) => p.iri === iri)?.domain;
-	if (propertyOwner && (finding.gateId.startsWith('concept-property-') || finding.gateId === 'relation-to-skos-concept')) {
+		schema.conceptProperties?.find((p) => p.iri === iri)?.domain ??
+		schema.objectProperties.find((p) => p.iri === iri)?.domain ??
+		schema.datatypeProperties?.find((p) => p.iri === iri)?.domain;
+	if (
+		propertyOwner &&
+		(finding.gateId.startsWith('concept-property-') ||
+			finding.gateId === 'relation-to-skos-concept' ||
+			finding.gateId === 'functional-maxcount-mismatch')
+	) {
 		return appUrl(`/?focus=${encodeURIComponent(propertyOwner)}`);
 	}
 	const isIndividual =

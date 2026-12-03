@@ -49,14 +49,14 @@ An ontology is the model: what kinds of things exist, how they relate, and what 
 
 - It does not use a reasoner to assess impact. **Assess impact** re-runs the questions and gates and shows what they say now; it does not infer what else would change.
 - It does not enforce the split between steward and authority. Nothing stops a steward from approving a change that the book would send to the authority.
-- It does not edit disjointness or functional-property declarations, which the book discusses.
+- It stores disjointness (**Disjoint with** in the [Entity Form](entity-form)) and functional-property declarations (**At most one value** in the [Attribute Form](attribute-form) and [Relation Form](relation-form)) but draws no conclusions from either.
 - It does not keep a separate version for instance data: the version is the ontology's.
 
 ## Governance for this stage
 
 Ownership is the first requirement: a named **steward** who looks after the health of the ontology (drift, documentation, the test suite) and a named **authority** who approves changes. The practical minimum is both roles named, plus a change log that records the reason for every model change. A small organisation can have one person hold both (book, pp. 235-236). Number each release with major, minor and patch, so every version is a deliberate decision (book, pp. 236-237). Keep model changes under change control and data changes under the data owner's rules (book, pp. 237-238). Tie every change request to a competency question, assess its impact by re-running the questions, and send changes to existing elements to the authority (book, p. 238). Review the questions at least every quarter (book, p. 240).
 
-The roles, cadence and the minimum to start with are on the [Governance Sheet](pipeline-governance). The pages used above are described in [Competency Questions](competency-questions), [Changes, Requests and Releases](changes-and-releases), [Entity Form](entity-form) and [Terms, Classes and Deprecation](terms-and-classes); the checks are in the [Model Checks](gate-report).
+The rules of thumb for choosing between a class, a property value and an individual, for placing domain and range, and for naming are in the [Modelling Rules Guide](guide-modelling-rules). The roles, cadence and the minimum to start with are on the [Governance Sheet](pipeline-governance). The pages used above are described in [Competency Questions](competency-questions), [Changes, Requests and Releases](changes-and-releases), [Entity Form](entity-form) and [Terms, Classes and Deprecation](terms-and-classes); the checks are in the [Model Checks](gate-report).
 
 ## Next stage
 

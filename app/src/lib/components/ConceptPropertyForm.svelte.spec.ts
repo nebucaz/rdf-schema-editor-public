@@ -21,12 +21,12 @@ describe('ConceptPropertyForm (STORY-437)', () => {
 		await fireEvent.change(screen.getByLabelText('Scheme'), { target: { value: schemes[1].iri } });
 		await fireEvent.click(screen.getByLabelText(/Required/));
 		await fireEvent.click(screen.getByRole('button', { name: 'Add concept property' }));
-		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('lifecycleStage', schemes[1].iri, true, false));
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('lifecycleStage', schemes[1].iri, true, false, 'violation'));
 	});
 
 	it('defaults to the first scheme and offers every scheme by name', () => {
 		setup();
-		const options = screen.getAllByRole('option').map((o) => o.textContent);
+		const options = [...(screen.getByLabelText('Scheme') as HTMLSelectElement).options].map((o) => o.textContent);
 		expect(options).toEqual(['Lifecycle', 'Maturity']);
 		expect((screen.getByLabelText('Scheme') as HTMLSelectElement).value).toBe(schemes[0].iri);
 	});
@@ -57,5 +57,23 @@ describe('ConceptPropertyForm (STORY-437)', () => {
 		const { onCancel } = setup();
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(onCancel).toHaveBeenCalled();
+	});
+
+	it('offers the severity, defaulting to Violation, and submits the chosen one', async () => {
+		const { onSubmit } = setup();
+		const select = screen.getByLabelText('Severity') as HTMLSelectElement;
+		expect(select.value).toBe('violation');
+		expect([...select.options].map((o) => o.value)).toEqual(['violation', 'warning', 'info']);
+		await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'stage' } });
+		await fireEvent.change(select, { target: { value: 'warning' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add concept property' }));
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('stage', schemes[0].iri, false, false, 'warning'));
+	});
+
+	it('shows the severity of an existing shape and sends it back unchanged when untouched', async () => {
+		const { onSubmit } = setup({ initialName: 'stage', initialSeverity: 'info', submitLabel: 'Save' });
+		expect((screen.getByLabelText('Severity') as HTMLSelectElement).value).toBe('info');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('stage', schemes[0].iri, false, false, 'info'));
 	});
 });

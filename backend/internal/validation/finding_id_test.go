@@ -135,3 +135,13 @@ func TestCheckAll_ItamIDsAreUniquePerFinding(t *testing.T) {
 		seen[v.ID] = v
 	}
 }
+
+func TestIssueID_DependsOnTheIndividualOnly(t *testing.T) {
+	a, b := IssueID("http://ns#a"), IssueID("http://ns#b")
+	if a == b || len(a) != findingIDLength || a != IssueID("http://ns#a") {
+		t.Errorf("IssueID = %q, %q", a, b)
+	}
+	if a == FindingID(Violation{IndividualIri: "http://ns#a"}) {
+		t.Error("an issue id must not collide with the finding id of an empty finding")
+	}
+}

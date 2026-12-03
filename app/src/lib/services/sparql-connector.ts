@@ -54,6 +54,9 @@ import {
 } from './skos-collection';
 import { classifyAgent, utcTimestamp, validateSchemeMetadata, type SchemeMetadata } from './scheme-metadata';
 import { isSafeSparqlIri, assertSafeSparqlIri, escapeSparqlString } from '../utils/sparql-safe';
+import { severityConstraint, severityFromIri, severityUpdate, type ShapeSeverity } from './shape-severity';
+import { extrasFromRows, type ShapeExtras } from './shape-hints';
+import { allowedValuesFromRows, facetConstraints, facetUpdate, nodeKindFromIri, type AttributeFacets } from './shape-facets';
 import {
 	classIri,
 	propertyIri,
@@ -61,6 +64,7 @@ import {
 	individualIri,
 	isValidIdentifierLocalName,
 	nodeShapeIri,
+	propertyShapeIri,
 	xsdIri,
 	extractLocalName,
 	SHAPES_NAMESPACE,
@@ -265,6 +269,9 @@ export interface DeleteClassResult {
 	 *  (STORY-047), which would be left with a dangling superclass reference. Retry with
 	 *  `{ force: true }` to delete anyway — the `subClassOf` triples are removed first. */
 	subClassReferences: { subIri: string; namespaceBaseIri: string }[];
+	/** Non-empty only when `deleted` is false: classes that declare `owl:disjointWith` this class
+	 *  (ontologist STORY-504). Retry with `{ force: true }` — those triples are removed first. Absent when none. */
+	disjointReferences?: string[];
 }
 
 export interface DatatypePropertyUpdate {
@@ -275,6 +282,11 @@ export interface DatatypePropertyUpdate {
 	/** See `REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI` (`utils/iri.ts`) — required on direct subclasses
 	 *  of this attribute's owning class, as a class-level value, independent of `required`. */
 	requiredForSubclasses?: boolean;
+	/** `sh:severity` of the property shape; left alone when absent (ontologist STORY-497). */
+	severity?: ShapeSeverity;
+	/** Value facets (`sh:in`, ...) of the property shape; left alone when absent, replaced as a whole when given
+	 *  (ontologist sprint 5). */
+	facets?: AttributeFacets;
 }
 
 export interface ObjectPropertyUpdate {
@@ -282,6 +294,8 @@ export interface ObjectPropertyUpdate {
 	targetClassIri: string;
 	required: boolean;
 	repeatable: boolean;
+	/** `sh:severity` of the property shape; left alone when absent. */
+	severity?: ShapeSeverity;
 }
 
 export interface AssociationLink {
@@ -374,6 +388,9 @@ export interface FetchedPropertyBase {
 	 *  object properties in practice (a datatype property has no reverse concept), but lives here
 	 *  since both share `fetchPropertiesByType`. */
 	generatedReverseOf?: string;
+	/** The property is declared `a owl:FunctionalProperty` (ontologist STORY-505). Absent otherwise. Only a
+	 *  declaration: the SHACL counterpart is `sh:maxCount 1`, and nothing is inferred. */
+	functional?: boolean;
 }
 
 /** `domain`/`range`, plus cardinality merged in from the owning class's `sh:property` entry. */
@@ -391,6 +408,11 @@ export interface FetchedProperty extends FetchedPropertyBase {
 	 *  `FetchedSchema.labelRequiredClassIris`) so existing hand-built fixtures elsewhere don't all
 	 *  need updating; treat a missing value as `false`. */
 	requiredForSubclasses?: boolean;
+	/** `sh:severity` of the owning property shape; absent means Violation (ontologist STORY-497). */
+	severity?: ShapeSeverity;
+	/** `sh:order` and `sh:description` hints of the owning property shape (ontologist STORY-508), read only. */
+	order?: number;
+	description?: string;
 }
 
 /**
@@ -409,6 +431,9 @@ export interface FetchedShapeConstraint {
 	minCount?: number;
 	maxCount?: number;
 	requiredForSubclasses?: boolean;
+	severity?: ShapeSeverity;
+	order?: number;
+	description?: string;
 	/** Set on a concept property's `sh:property` (concept-valued-properties): its `sh:name`, the NodeShape's
 	 *  `sh:targetClass` and the `rse:valueScheme` marker. Absent on every other constraint. */
 	name?: string;
@@ -428,6 +453,8 @@ export interface FetchedConceptProperty {
 	repeatable: boolean;
 	minCount?: number;
 	maxCount?: number;
+	/** `sh:severity` of the property shape; absent means Violation. */
+	severity?: ShapeSeverity;
 	namespaceBaseIri: string;
 }
 
@@ -435,6 +462,14 @@ export interface FetchedSubClassOf {
 	sub: string;
 	super: string;
 	/** See `FetchedClass.namespaceBaseIri` (STORY-033) — the namespace `sub`'s own graph lives in. */
+	namespaceBaseIri: string;
+}
+
+/** One stored `a owl:disjointWith b` triple (ontologist STORY-504), in `a`'s own `/schema` graph. It holds in
+ *  both directions; no reasoning is done. */
+export interface FetchedDisjointWith {
+	a: string;
+	b: string;
 	namespaceBaseIri: string;
 }
 
@@ -865,6 +900,8 @@ export interface FetchedSchema {
 	datatypeProperties: FetchedProperty[];
 	objectProperties: FetchedObjectProperty[];
 	subClassOf: FetchedSubClassOf[];
+	/** Stored `owl:disjointWith` axioms (ontologist STORY-504); absent in hand-built fixtures, read it as empty. */
+	disjointWith?: FetchedDisjointWith[];
 	individuals: FetchedIndividual[];
 	/** Individuals without any `rdf:type` — optional for the same reason as `labelRequiredClassIris`;
 	 *  always populated by `fetchFullSchema`. */
@@ -1121,6 +1158,12 @@ function VOCAB_FILTER(variable: string): string {
 	return `FILTER(isBlank(${variable}) || (${conditions}))`;
 }
 
+/** Triples for one *named* property shape (ontologist STORY-498): `<node> sh:property <ps> . <ps> sh:path ...`.
+ *  `body` is the predicate-object list after `sh:path <propIri> ;`. Existing blank-node shapes are untouched. */
+function namedPropertyShape(shapeIri: string, psIri: string, body: string): string {
+	return `<${shapeIri}> sh:property <${psIri}> . <${psIri}> ${body} .`;
+}
+
 /**
  * Thin client for the server-proxied SPARQL routes (`/api/sparql`, `/api/sparql/update`).
  * Mirrors `semantic-crm`'s `sparql-connector.ts` approach: no RDF/SPARQL client library,
@@ -1184,6 +1227,7 @@ interface RawNamespaceSchema {
 	objectRaw: FetchedPropertyBase[];
 	constraints: FetchedShapeConstraint[];
 	subClassOf: FetchedSubClassOf[];
+	disjointWith: FetchedDisjointWith[];
 	individuals: FetchedIndividual[];
 	untypedIndividuals: FetchedUntypedIndividual[];
 	untypedTotal: number;
@@ -1193,6 +1237,37 @@ interface RawNamespaceSchema {
 	labelRequiredClassIris: string[];
 	shapeInConstraints: FetchedInConstraint[];
 	shapes?: FetchedShape[];
+}
+
+/** Splits the rows of the combined `rdfs:subClassOf` / `owl:disjointWith` query (`?disjoint` marks the latter). */
+function splitAxiomRows(
+	rows: Record<string, { value: string } | undefined>[],
+	namespaceOf: (row: Record<string, { value: string } | undefined>) => string | undefined
+): { subClassOf: FetchedSubClassOf[]; disjointWith: FetchedDisjointWith[] } {
+	const subClassOf: FetchedSubClassOf[] = [];
+	const disjointWith: FetchedDisjointWith[] = [];
+	for (const b of rows) {
+		const namespaceBaseIri = namespaceOf(b);
+		if (namespaceBaseIri === undefined) continue;
+		if (b.disjoint) disjointWith.push({ a: b.sub!.value, b: b.super!.value, namespaceBaseIri });
+		else subClassOf.push({ sub: b.sub!.value, super: b.super!.value, namespaceBaseIri });
+	}
+	return { subClassOf, disjointWith };
+}
+
+/** The `sh:severity` of a constraint row (`?severity`), left out for Violation, the default. */
+function severityField(b: Record<string, { value: string } | undefined>): { severity?: ShapeSeverity } {
+	const severity = severityFromIri(b.severity?.value);
+	return severity === 'violation' ? {} : { severity };
+}
+
+/** The `sh:order` and `sh:description` hints of a constraint row (`?order`, `?description`), when present. */
+function hintFields(b: Record<string, { value: string } | undefined>): { order?: number; description?: string } {
+	const order = b.order ? Number(b.order.value) : NaN;
+	return {
+		...(Number.isFinite(order) ? { order } : {}),
+		...(b.description ? { description: b.description.value } : {})
+	};
 }
 
 /** The concept-property fields of a constraint row (`?valueScheme ?psName ?psTarget`), or nothing for any other row. */
@@ -1218,7 +1293,10 @@ function assembleNamespaceSchema(raw: RawNamespaceSchema): FetchedSchema {
 				repeatable: constraint?.maxCount === undefined,
 				minCount: constraint?.minCount,
 				maxCount: constraint?.maxCount,
-				requiredForSubclasses: constraint?.requiredForSubclasses ?? false
+				requiredForSubclasses: constraint?.requiredForSubclasses ?? false,
+				...(constraint?.severity && constraint.severity !== 'violation' ? { severity: constraint.severity } : {}),
+				...(constraint?.order !== undefined ? { order: constraint.order } : {}),
+				...(constraint?.description ? { description: constraint.description } : {})
 			};
 		});
 
@@ -1234,6 +1312,7 @@ function assembleNamespaceSchema(raw: RawNamespaceSchema): FetchedSchema {
 			repeatable: c.maxCount === undefined,
 			minCount: c.minCount,
 			maxCount: c.maxCount,
+			...(c.severity && c.severity !== 'violation' ? { severity: c.severity } : {}),
 			namespaceBaseIri: raw.namespaceBaseIri
 		});
 	}
@@ -1246,6 +1325,7 @@ function assembleNamespaceSchema(raw: RawNamespaceSchema): FetchedSchema {
 			...raw.genericObjectProperties
 		],
 		subClassOf: raw.subClassOf,
+		...(raw.disjointWith.length > 0 ? { disjointWith: raw.disjointWith } : {}),
 		individuals: raw.individuals,
 		untypedIndividuals: raw.untypedIndividuals,
 		untypedTotal: raw.untypedTotal,
@@ -1266,6 +1346,7 @@ function mergeNamespaceSchemas(schemas: FetchedSchema[], namespaces: FetchedName
 		datatypeProperties: schemas.flatMap((s) => s.datatypeProperties),
 		objectProperties: schemas.flatMap((s) => s.objectProperties),
 		subClassOf: schemas.flatMap((s) => s.subClassOf),
+		...(schemas.some((s) => s.disjointWith?.length) ? { disjointWith: schemas.flatMap((s) => s.disjointWith ?? []) } : {}),
 		individuals: schemas.flatMap((s) => s.individuals),
 		// A namespace's own base IRI is its declaration subject, never an individual; and the same
 		// IRI must not become two canvas nodes.
@@ -1593,8 +1674,23 @@ export class SparqlConnector {
 
 		const externalReferences = await this.findExternalReferences(iri, namespaceBaseIri);
 		const subClassReferences = await this.findSubClassReferences(iri);
-		if ((externalReferences.length > 0 || subClassReferences.length > 0) && !options?.force) {
-			return { deleted: false, externalReferences, subClassReferences };
+		const disjointReferences = await this.findDisjointReferences(iri);
+		if (
+			(externalReferences.length > 0 || subClassReferences.length > 0 || disjointReferences.length > 0) &&
+			!options?.force
+		) {
+			return {
+				deleted: false,
+				externalReferences,
+				subClassReferences,
+				...(disjointReferences.length > 0 ? { disjointReferences } : {})
+			};
+		}
+
+		if (disjointReferences.length > 0) {
+			await this.executeUpdate(
+				`${PREFIXES} DELETE WHERE { GRAPH ?g { ?partner owl:disjointWith <${iri}> } }`
+			);
 		}
 
 		for (const { subIri, namespaceBaseIri: subNamespaceBaseIri } of subClassReferences) {
@@ -2229,14 +2325,15 @@ export class SparqlConnector {
 		shapeIri: string,
 		propIri: string,
 		graphs: NamespaceGraphs
-	): Promise<{ targets: string[]; name?: string; minCount?: number; maxCount?: number }> {
+	): Promise<{ targets: string[]; name?: string; minCount?: number; maxCount?: number; severity?: ShapeSeverity }> {
 		const results = await this.selectQuery(`
-			${PREFIXES} SELECT ?class ?name ?minCount ?maxCount ${fromClause(graphs.shapes)} WHERE {
+			${PREFIXES} SELECT ?class ?name ?minCount ?maxCount ?severity ${fromClause(graphs.shapes)} WHERE {
 				<${shapeIri}> sh:property ?propShape .
 				?propShape sh:path <${propIri}> .
 				OPTIONAL { ?propShape sh:name ?name }
 				OPTIONAL { ?propShape sh:minCount ?minCount }
 				OPTIONAL { ?propShape sh:maxCount ?maxCount }
+				OPTIONAL { ?propShape sh:severity ?severity }
 				OPTIONAL { ?propShape sh:class ?class }
 			}
 		`);
@@ -2247,7 +2344,8 @@ export class SparqlConnector {
 			targets,
 			name: first?.name?.value,
 			minCount: first?.minCount ? parseInt(first.minCount.value, 10) : undefined,
-			maxCount: first?.maxCount ? parseInt(first.maxCount.value, 10) : undefined
+			maxCount: first?.maxCount ? parseInt(first.maxCount.value, 10) : undefined,
+			severity: first?.severity ? severityFromIri(first.severity.value) : undefined
 		};
 	}
 
@@ -2265,27 +2363,30 @@ export class SparqlConnector {
 	 * `updateObjectProperty`'s own doc comment on why a generic relation's rename is a global rename.
 	 */
 	private async rewriteGenericPropertyShapeTargets(
+		ownerClassIri: string,
 		shapeIri: string,
 		propIri: string,
 		targets: string[],
 		name: string,
 		required: boolean,
 		repeatable: boolean,
-		graphs: NamespaceGraphs
+		graphs: NamespaceGraphs,
+		severity?: ShapeSeverity
 	): Promise<void> {
 		const escapedName = this.escapeString(name);
-		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null]
+		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null, severityConstraint(severity)]
 			.filter((c): c is string => c !== null)
 			.map((c) => ` ; ${c}`)
 			.join('');
+		// One named shape per target: `-2`, `-3` ... after the first (all old ones are deleted below).
 		const propertyBlocks = targets
 			.map(
-				(t) => `
-					<${shapeIri}> sh:property [
-						sh:path <${propIri}> ;
-						sh:name "${escapedName}"${constraints} ;
-						sh:class <${t}>
-					] .`
+				(t, i) => `
+					${namedPropertyShape(
+						shapeIri,
+						propertyShapeIri(ownerClassIri, propIri, graphs.shapes, i + 1),
+						`sh:path <${propIri}> ; sh:name "${escapedName}"${constraints} ; sh:class <${t}>`
+					)}`
 			)
 			.join('');
 
@@ -2318,6 +2419,18 @@ export class SparqlConnector {
 				}
 			}
 		`);
+	}
+
+	/** First `propertyShapeIri` (plain, then `-2`, `-3` ...) not yet used in the shapes graph — only needed when a
+	 *  shape for the same class and path may already exist (a generic relation gaining a target). */
+	private async freePropertyShapeIri(ownerClassIri: string, propIri: string, shapesGraph: string): Promise<string> {
+		for (let index = 1; index < 100; index++) {
+			const candidate = propertyShapeIri(ownerClassIri, propIri, shapesGraph, index);
+			this.assertSafeSparqlIri(candidate, 'property shape IRI');
+			const taken = await this.askQuery(`${PREFIXES} ASK ${fromClause(shapesGraph)} { <${candidate}> ?p ?o }`);
+			if (!taken) return candidate;
+		}
+		throw new Error('Could not mint a free property shape IRI');
 	}
 
 	/** Creates the class's `sh:NodeShape` if it doesn't exist yet, and returns its (deterministic)
@@ -2354,7 +2467,9 @@ export class SparqlConnector {
 		required: boolean,
 		repeatable: boolean,
 		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI,
-		requiredForSubclasses: boolean = false
+		requiredForSubclasses: boolean = false,
+		severity?: ShapeSeverity,
+		facets?: AttributeFacets
 	): Promise<{ iri: string }> {
 		if (!name.trim()) throw new Error('Attribute name must not be empty');
 		this.assertSafeSparqlIri(classIriValue, 'class IRI');
@@ -2371,7 +2486,9 @@ export class SparqlConnector {
 		const constraints = [
 			required ? 'sh:minCount 1' : null,
 			!repeatable ? 'sh:maxCount 1' : null,
-			requiredForSubclasses ? `<${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> true` : null
+			requiredForSubclasses ? `<${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> true` : null,
+			severityConstraint(severity),
+			...facetConstraints(facets, datatype)
 		]
 			.filter((c): c is string => c !== null)
 			.map((c) => ` ; ${c}`)
@@ -2387,11 +2504,11 @@ export class SparqlConnector {
 						rdfs:label "${escapedName}" .
 				}
 				GRAPH <${graphs.shapes}> {
-					<${shapeIri}> sh:property [
-						sh:path <${propIri}> ;
-						sh:datatype <${datatypeIri}> ;
-						sh:name "${escapedName}"${constraints}
-					] .
+					${namedPropertyShape(
+						shapeIri,
+						propertyShapeIri(classIriValue, propIri, graphs.shapes),
+						`sh:path <${propIri}> ; sh:datatype <${datatypeIri}> ; sh:name "${escapedName}"${constraints}`
+					)}
 				}
 			}
 		`);
@@ -2424,6 +2541,8 @@ export class SparqlConnector {
 		const requiredForSubclassesInsert = update.requiredForSubclasses
 			? `?propShape <${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> true .`
 			: '';
+		const sev = severityUpdate(update.severity);
+		const facet = facetUpdate(update.facets, update.datatype);
 
 		await this.executeUpdate(`
 			${PREFIXES}
@@ -2441,12 +2560,16 @@ export class SparqlConnector {
 					sh:minCount ?oldMinCount ;
 					sh:maxCount ?oldMaxCount ;
 					<${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> ?oldRequiredForSubclasses .
+				${sev.del}
+				${facet.del}
 			}
 			INSERT {
 				?propShape sh:datatype <${datatypeIri}> ; sh:name "${escapedName}" .
 				${minCountInsert}
 				${maxCountInsert}
 				${requiredForSubclassesInsert}
+				${sev.insert}
+				${facet.insert}
 			}
 			WHERE {
 				<${shapeIri}> sh:property ?propShape .
@@ -2456,8 +2579,102 @@ export class SparqlConnector {
 				OPTIONAL { ?propShape sh:minCount ?oldMinCount }
 				OPTIONAL { ?propShape sh:maxCount ?oldMaxCount }
 				OPTIONAL { ?propShape <${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> ?oldRequiredForSubclasses }
+				${sev.optional}
+				${facet.optional}
 			}
 		`);
+	}
+
+	/**
+	 * The value facets (`sh:in`, ...) of one attribute's property shape, read when its edit form opens. Facets the shape
+	 * does not carry are left out, so a shape without any gives `{}`. List members come back unordered (the list is
+	 * walked with `rdf:rest*`).
+	 */
+	async fetchAttributeFacets(
+		classIriValue: string,
+		propIri: string,
+		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI
+	): Promise<AttributeFacets> {
+		this.assertSafeSparqlIri(classIriValue, 'class IRI');
+		this.assertSafeSparqlIri(propIri, 'property IRI');
+		const graphs = namespaceGraphs(namespaceBaseIri);
+		const shapeIri = nodeShapeIri(classIriValue, graphs.shapes);
+		const results = await this.selectQuery(`
+			${PREFIXES}
+			SELECT ?facetKind ?value ${fromClause(graphs.shapes)} WHERE {
+				<${shapeIri}> sh:property ?ps .
+				?ps sh:path <${propIri}> .
+				{ ?ps sh:in/rdf:rest*/rdf:first ?value . BIND("in" AS ?facetKind) }
+				UNION
+				{ ?ps sh:nodeKind ?value . BIND("nodeKind" AS ?facetKind) }
+				UNION
+				{ ?ps sh:minLength ?value . BIND("minLength" AS ?facetKind) }
+				UNION
+				{ ?ps sh:maxLength ?value . BIND("maxLength" AS ?facetKind) }
+				UNION
+				{ ?ps sh:pattern ?value . BIND("pattern" AS ?facetKind) }
+				UNION
+				{ ?ps sh:flags ?value . BIND("flags" AS ?facetKind) }
+				UNION
+				{ ?ps sh:languageIn/rdf:rest*/rdf:first ?value . BIND("languageIn" AS ?facetKind) }
+				UNION
+				{ ?ps sh:minInclusive ?value . BIND("minInclusive" AS ?facetKind) }
+				UNION
+				{ ?ps sh:maxInclusive ?value . BIND("maxInclusive" AS ?facetKind) }
+				UNION
+				{ ?ps sh:minExclusive ?value . BIND("minExclusive" AS ?facetKind) }
+				UNION
+				{ ?ps sh:maxExclusive ?value . BIND("maxExclusive" AS ?facetKind) }
+			}
+		`);
+		const rows = results.results.bindings;
+		const of = (kind: string) => rows.filter((b) => b.facetKind?.value === kind);
+		const facets: AttributeFacets = {};
+		const inRows = of('in').map((b) => ({ value: b.value.value, datatype: b.value.datatype }));
+		if (inRows.length) facets.allowedValues = allowedValuesFromRows(inRows);
+		const nodeKind = of('nodeKind')[0] && nodeKindFromIri(of('nodeKind')[0].value.value);
+		if (nodeKind) facets.nodeKind = nodeKind;
+		const first = (kind: string) => of(kind)[0]?.value.value;
+		for (const key of ['minLength', 'maxLength'] as const) {
+			const n = parseInt(first(key) ?? '', 10);
+			if (Number.isInteger(n)) facets[key] = n;
+		}
+		for (const key of ['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive'] as const) {
+			const bound = first(key);
+			if (bound !== undefined) facets[key] = bound;
+		}
+		const languages = of('languageIn').map((b) => b.value.value);
+		if (languages.length) facets.languageIn = [...new Set(languages)];
+		const pattern = first('pattern');
+		if (pattern) {
+			facets.pattern = pattern;
+			const flags = first('flags');
+			if (flags) facets.flags = flags;
+		}
+		return facets;
+	}
+
+	/**
+	 * What one property shape carries beyond the facets: the `sh:name`/`sh:description`/`sh:order` hints and every other
+	 * triple as predicate/value text, so the constraint summary never hides a construct (ontologist STORY-507/508).
+	 */
+	async fetchAttributeShapeExtras(
+		classIriValue: string,
+		propIri: string,
+		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI
+	): Promise<ShapeExtras> {
+		this.assertSafeSparqlIri(classIriValue, 'class IRI');
+		this.assertSafeSparqlIri(propIri, 'property IRI');
+		const graphs = namespaceGraphs(namespaceBaseIri);
+		const shapeIri = nodeShapeIri(classIriValue, graphs.shapes);
+		const results = await this.selectQuery(`
+			${PREFIXES}
+			SELECT ?p ?o ${fromClause(graphs.shapes)} WHERE {
+				<${shapeIri}> sh:property ?ps .
+				?ps sh:path <${propIri}> ; ?p ?o .
+			}
+		`);
+		return extrasFromRows(results.results.bindings.map((b) => ({ p: b.p, o: b.o })));
 	}
 
 	/** Removes both the `owl:DatatypeProperty` declaration and its `sh:property` shape entry. */
@@ -2552,7 +2769,7 @@ export class SparqlConnector {
 		name: string,
 		required: boolean,
 		repeatable: boolean,
-		options?: { kind?: 'specific' | 'generic' }
+		options?: { kind?: 'specific' | 'generic'; severity?: ShapeSeverity }
 	): Promise<{ iri: string }> {
 		if (!name.trim()) throw new Error('Relation name must not be empty');
 		this.assertSafeSparqlIri(sourceClassIri, 'source class IRI');
@@ -2561,7 +2778,7 @@ export class SparqlConnector {
 		const namespaceBaseIri = await this.findNamespaceOfClass(sourceClassIri);
 		const graphs = namespaceGraphs(namespaceBaseIri);
 		const escapedName = this.escapeString(name);
-		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null]
+		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null, severityConstraint(options?.severity)]
 			.filter((c): c is string => c !== null)
 			.map((c) => ` ; ${c}`)
 			.join('');
@@ -2571,7 +2788,7 @@ export class SparqlConnector {
 			const existingIri = await this.findGenericObjectProperty(name);
 
 			if (existingIri) {
-				const { targets: currentTargets } = await this.fetchGenericPropertyShapeDetails(
+				const { targets: currentTargets, severity: currentSeverity } = await this.fetchGenericPropertyShapeDetails(
 					shapeIri,
 					existingIri,
 					graphs
@@ -2585,25 +2802,28 @@ export class SparqlConnector {
 					// (two `sh:class` constraints on the same path would require every value to satisfy
 					// both classes at once).
 					await this.rewriteGenericPropertyShapeTargets(
+						sourceClassIri,
 						shapeIri,
 						existingIri,
 						[...currentTargets, targetClassIri],
 						name,
 						required,
 						repeatable,
-						graphs
+						graphs,
+						options.severity ?? currentSeverity
 					);
 					return { iri: existingIri };
 				}
+				const freeShapeIri = await this.freePropertyShapeIri(sourceClassIri, existingIri, graphs.shapes);
 				await this.executeUpdate(`
 					${PREFIXES}
 					INSERT DATA {
 						GRAPH <${graphs.shapes}> {
-							<${shapeIri}> sh:property [
-								sh:path <${existingIri}> ;
-								sh:class <${targetClassIri}> ;
-								sh:name "${escapedName}"${constraints}
-							] .
+							${namedPropertyShape(
+								shapeIri,
+								freeShapeIri,
+								`sh:path <${existingIri}> ; sh:class <${targetClassIri}> ; sh:name "${escapedName}"${constraints}`
+							)}
 						}
 					}
 				`);
@@ -2622,11 +2842,11 @@ export class SparqlConnector {
 							rdfs:label "${escapedName}" .
 					}
 					GRAPH <${graphs.shapes}> {
-						<${shapeIri}> sh:property [
-							sh:path <${genericIri}> ;
-							sh:class <${targetClassIri}> ;
-							sh:name "${escapedName}"${constraints}
-						] .
+						${namedPropertyShape(
+							shapeIri,
+							propertyShapeIri(sourceClassIri, genericIri, graphs.shapes),
+							`sh:path <${genericIri}> ; sh:class <${targetClassIri}> ; sh:name "${escapedName}"${constraints}`
+						)}
 					}
 				}
 			`);
@@ -2671,11 +2891,11 @@ export class SparqlConnector {
 				} ;
 				INSERT DATA {
 					GRAPH <${graphs.shapes}> {
-						<${shapeIri}> sh:property [
-							sh:path <${propIri}> ;
-							sh:class <${targetClassIri}> ;
-							sh:name "${escapedName}"${constraints}
-						] .
+						${namedPropertyShape(
+							shapeIri,
+							propertyShapeIri(sourceClassIri, propIri, graphs.shapes),
+							`sh:path <${propIri}> ; sh:class <${targetClassIri}> ; sh:name "${escapedName}"${constraints}`
+						)}
 					}
 				}
 			`);
@@ -2693,11 +2913,11 @@ export class SparqlConnector {
 						rdfs:label "${escapedName}" .
 				}
 				GRAPH <${graphs.shapes}> {
-					<${shapeIri}> sh:property [
-						sh:path <${propIri}> ;
-						sh:class <${targetClassIri}> ;
-						sh:name "${escapedName}"${constraints}
-					] .
+					${namedPropertyShape(
+						shapeIri,
+						propertyShapeIri(sourceClassIri, propIri, graphs.shapes),
+						`sh:path <${propIri}> ; sh:class <${targetClassIri}> ; sh:name "${escapedName}"${constraints}`
+					)}
 				}
 			}
 		`);
@@ -2744,6 +2964,7 @@ export class SparqlConnector {
 		const minCountInsert = update.required ? '?propShape sh:minCount 1 .' : '';
 		const maxCountInsert = !update.repeatable ? '?propShape sh:maxCount 1 .' : '';
 		const escapedName = this.escapeString(update.name);
+		const sev = severityUpdate(update.severity);
 
 		if (options?.kind === 'generic') {
 			const details = await this.fetchGenericPropertyShapeDetails(shapeIri, propIri, graphs);
@@ -2754,13 +2975,15 @@ export class SparqlConnector {
 					throw new Error(`A relation named "${details.name ?? propIri}" already exists on this entity (${propIri})`);
 				}
 				await this.rewriteGenericPropertyShapeTargets(
+					sourceClassIri,
 					shapeIri,
 					propIri,
 					newTargets,
 					update.name,
 					update.required,
 					update.repeatable,
-					graphs
+					graphs,
+					update.severity ?? details.severity
 				);
 				return;
 			}
@@ -2775,11 +2998,13 @@ export class SparqlConnector {
 					?propShape sh:class ?oldClass ;
 						sh:minCount ?oldMinCount ;
 						sh:maxCount ?oldMaxCount .
+					${sev.del}
 				}
 				INSERT {
 					?propShape sh:class <${update.targetClassIri}> .
 					${minCountInsert}
 					${maxCountInsert}
+					${sev.insert}
 				}
 				WHERE {
 					<${shapeIri}> sh:property ?propShape .
@@ -2787,6 +3012,7 @@ export class SparqlConnector {
 					OPTIONAL { ?propShape sh:class ?oldClass }
 					OPTIONAL { ?propShape sh:minCount ?oldMinCount }
 					OPTIONAL { ?propShape sh:maxCount ?oldMaxCount }
+					${sev.optional}
 				}
 			`);
 			return;
@@ -2807,11 +3033,13 @@ export class SparqlConnector {
 					sh:name ?oldName ;
 					sh:minCount ?oldMinCount ;
 					sh:maxCount ?oldMaxCount .
+				${sev.del}
 			}
 			INSERT {
 				?propShape sh:class <${update.targetClassIri}> ; sh:name "${escapedName}" .
 				${minCountInsert}
 				${maxCountInsert}
+				${sev.insert}
 			}
 			WHERE {
 				<${shapeIri}> sh:property ?propShape .
@@ -2820,6 +3048,7 @@ export class SparqlConnector {
 				OPTIONAL { ?propShape sh:name ?oldName }
 				OPTIONAL { ?propShape sh:minCount ?oldMinCount }
 				OPTIONAL { ?propShape sh:maxCount ?oldMaxCount }
+				${sev.optional}
 			}
 		`);
 	}
@@ -2856,6 +3085,7 @@ export class SparqlConnector {
 				if (details.targets.length > 1) {
 					const remaining = details.targets.filter((t) => t !== targetClassIri);
 					await this.rewriteGenericPropertyShapeTargets(
+						sourceClassIri,
 						shapeIri,
 						propIri,
 						remaining,
@@ -2894,11 +3124,34 @@ export class SparqlConnector {
 		return { name: binding.label?.value ?? extractLocalName(schemeIri) };
 	}
 
+	/** The `sh:severity` of `sourceClassIri`'s property shape for `propIri` (what the relation edit form opens with). */
+	async fetchRelationSeverity(sourceClassIri: string, propIri: string): Promise<ShapeSeverity> {
+		this.assertSafeSparqlIri(sourceClassIri, 'source class IRI');
+		this.assertSafeSparqlIri(propIri, 'property IRI');
+		const namespaceBaseIri = await this.findNamespaceOfClass(sourceClassIri);
+		const graphs = namespaceGraphs(namespaceBaseIri);
+		return (await this.fetchPropertyShapeSeverity(nodeShapeIri(sourceClassIri, graphs.shapes), propIri, graphs)) ?? 'violation';
+	}
+
+	/** The `sh:severity` of one property shape of `shapeIri`, `undefined` when it has none (= Violation). */
+	private async fetchPropertyShapeSeverity(shapeIri: string, propIri: string, graphs: NamespaceGraphs): Promise<ShapeSeverity | undefined> {
+		const results = await this.selectQuery(`
+			${PREFIXES} SELECT ?severity ${fromClause(graphs.shapes)} WHERE {
+				<${shapeIri}> sh:property ?propShape .
+				?propShape sh:path <${propIri}> ; sh:severity ?severity .
+			} LIMIT 1
+		`);
+		const value = results.results.bindings[0]?.severity?.value;
+		return value ? severityFromIri(value) : undefined;
+	}
+
 	/** The `sh:sparql` blank node of a concept property, as an RDF fragment (no surrounding graph). */
-	private conceptConstraintNode(propIri: string, schemeIri: string, propertyName: string, schemeName: string): string {
+	private conceptConstraintNode(propIri: string, schemeIri: string, propertyName: string, schemeName: string, severity?: ShapeSeverity): string {
 		const select = this.escapeString(buildSchemeConstraintSelect(propIri, schemeIri));
 		const message = this.escapeString(buildSchemeConstraintMessage(propertyName, schemeName));
-		return `sh:sparql [ a sh:SPARQLConstraint ; sh:message "${message}" ; sh:select "${select}" ]`;
+		// The engine reports a concept property through this node, so the severity lives here as well as on the property shape.
+		const level = severityConstraint(severity);
+		return `sh:sparql [ a sh:SPARQLConstraint ; sh:message "${message}"${level ? ` ; ${level}` : ''} ; sh:select "${select}" ]`;
 	}
 
 	/** Matches the `sh:sparql` node generated for `propIri` on `shapeIri` (its select names the property). */
@@ -2917,7 +3170,8 @@ export class SparqlConnector {
 		name: string,
 		schemeIri: string,
 		required: boolean,
-		repeatable: boolean
+		repeatable: boolean,
+		severity?: ShapeSeverity
 	): Promise<{ iri: string }> {
 		if (!name.trim()) throw new Error('Property name must not be empty');
 		this.assertSafeSparqlIri(sourceClassIri, 'source class IRI');
@@ -2932,7 +3186,7 @@ export class SparqlConnector {
 		}
 		const shapeIri = await this.ensureNodeShape(sourceClassIri, namespaceBaseIri);
 		const escapedName = this.escapeString(name);
-		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null]
+		const constraints = [required ? 'sh:minCount 1' : null, !repeatable ? 'sh:maxCount 1' : null, severityConstraint(severity)]
 			.filter((c): c is string => c !== null)
 			.map((c) => ` ; ${c}`)
 			.join('');
@@ -2946,12 +3200,11 @@ export class SparqlConnector {
 						rdfs:label "${escapedName}" .
 				}
 				GRAPH <${graphs.shapes}> {
-					<${shapeIri}> sh:property [
-						sh:path <${propIri}> ;
+					<${shapeIri}> sh:property <${propertyShapeIri(sourceClassIri, propIri, graphs.shapes)}> ;
+						${this.conceptConstraintNode(propIri, schemeIri, name, scheme.name, severity)} .
+					<${propertyShapeIri(sourceClassIri, propIri, graphs.shapes)}> sh:path <${propIri}> ;
 						sh:name "${escapedName}"${constraints} ;
-						<${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> <${schemeIri}>
-					] ;
-						${this.conceptConstraintNode(propIri, schemeIri, name, scheme.name)} .
+						<${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> <${schemeIri}> .
 				}
 			}
 		`);
@@ -2963,7 +3216,7 @@ export class SparqlConnector {
 	async updateConceptProperty(
 		sourceClassIri: string,
 		propIri: string,
-		update: { name: string; schemeIri: string; required: boolean; repeatable: boolean }
+		update: { name: string; schemeIri: string; required: boolean; repeatable: boolean; severity?: ShapeSeverity }
 	): Promise<void> {
 		if (!update.name.trim()) throw new Error('Property name must not be empty');
 		this.assertSafeSparqlIri(sourceClassIri, 'source class IRI');
@@ -2977,6 +3230,9 @@ export class SparqlConnector {
 		const escapedName = this.escapeString(update.name);
 		const minCountInsert = update.required ? '?propShape sh:minCount 1 .' : '';
 		const maxCountInsert = !update.repeatable ? '?propShape sh:maxCount 1 .' : '';
+		// The generated sh:sparql node is rebuilt below, so its severity has to be known: the caller's, else the shape's own.
+		const severity = update.severity ?? (await this.fetchPropertyShapeSeverity(shapeIri, propIri, graphs));
+		const sev = severityUpdate(update.severity);
 
 		await this.executeUpdate(`
 			${PREFIXES}
@@ -2990,11 +3246,13 @@ export class SparqlConnector {
 					sh:minCount ?oldMinCount ;
 					sh:maxCount ?oldMaxCount ;
 					<${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> ?oldScheme .
+				${sev.del}
 			}
 			INSERT {
 				?propShape sh:name "${escapedName}" ; <${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> <${update.schemeIri}> .
 				${minCountInsert}
 				${maxCountInsert}
+				${sev.insert}
 			}
 			WHERE {
 				<${shapeIri}> sh:property ?propShape .
@@ -3003,13 +3261,14 @@ export class SparqlConnector {
 				OPTIONAL { ?propShape sh:minCount ?oldMinCount }
 				OPTIONAL { ?propShape sh:maxCount ?oldMaxCount }
 				OPTIONAL { ?propShape <${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> ?oldScheme }
+				${sev.optional}
 			} ;
 			${withGraph(graphs.shapes)}
 			DELETE { <${shapeIri}> sh:sparql ?sc . ?sc ?scP ?scO }
 			WHERE { ${this.conceptConstraintPattern(shapeIri, propIri)} } ;
 			INSERT DATA {
 				GRAPH <${graphs.shapes}> {
-					<${shapeIri}> ${this.conceptConstraintNode(propIri, update.schemeIri, update.name, scheme.name)} .
+					<${shapeIri}> ${this.conceptConstraintNode(propIri, update.schemeIri, update.name, scheme.name, severity)} .
 				}
 			}
 		`);
@@ -3172,6 +3431,63 @@ export class SparqlConnector {
 		const graphs = namespaceGraphs(namespaceBaseIri);
 		await this.executeUpdate(
 			`${PREFIXES} DELETE DATA { ${inGraph(`<${subIri}> rdfs:subClassOf <${superIri}> .`, graphs.schema)} }`
+		);
+	}
+
+	// -- Functional properties (owl:FunctionalProperty) — ontologist STORY-505 -------------------
+
+	/** Declares or clears `<propIri> a owl:FunctionalProperty` in the property's own namespace schema graph. Idempotent
+	 *  either way; the property's other triples and its `sh:maxCount` are left alone, and nothing is inferred. */
+	async setFunctionalProperty(
+		propIri: string,
+		functional: boolean,
+		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI
+	): Promise<void> {
+		this.assertSafeSparqlIri(propIri, 'property IRI');
+		const graphs = namespaceGraphs(namespaceBaseIri);
+		const triple = inGraph(`<${propIri}> a owl:FunctionalProperty .`, graphs.schema);
+		await this.executeUpdate(`${PREFIXES} ${functional ? 'INSERT' : 'DELETE'} DATA { ${triple} }`);
+	}
+
+	// -- Disjoint classes (owl:disjointWith) — ontologist STORY-504 ------------------------------
+
+	/** Classes (in any namespace) that declare `owl:disjointWith` this class — the incoming triples a delete would
+	 *  leave dangling. Triples this class itself declares go with its own `/schema` triples. */
+	async findDisjointReferences(classIriValue: string): Promise<string[]> {
+		this.assertSafeSparqlIri(classIriValue, 'class IRI');
+		const results = await this.selectQuery(
+			`${PREFIXES} SELECT DISTINCT ?partner WHERE { GRAPH ?g { ?partner owl:disjointWith <${classIriValue}> } }`
+		);
+		return results.results.bindings.flatMap((b) => (b.partner ? [b.partner.value] : []));
+	}
+
+	/** Declares `aIri owl:disjointWith bIri` in `aIri`'s own namespace schema graph. One triple serves both
+	 *  directions, so nothing is written when the pair is already declared either way. No inference. */
+	async insertDisjointWith(
+		aIri: string,
+		bIri: string,
+		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI
+	): Promise<{ written: boolean }> {
+		this.assertSafeSparqlIri(aIri, 'class IRI');
+		this.assertSafeSparqlIri(bIri, 'disjoint class IRI');
+		if (aIri === bIri) throw new Error('A class cannot be disjoint with itself');
+		const graphs = namespaceGraphs(namespaceBaseIri);
+		const exists = await this.askQuery(
+			`${PREFIXES} ASK { GRAPH ?g { { <${aIri}> owl:disjointWith <${bIri}> } UNION { <${bIri}> owl:disjointWith <${aIri}> } } }`
+		);
+		if (exists) return { written: false };
+		await this.executeUpdate(
+			`${PREFIXES} INSERT DATA { ${inGraph(`<${aIri}> owl:disjointWith <${bIri}> .`, graphs.schema)} }`
+		);
+		return { written: true };
+	}
+
+	/** Removes the pair, whichever direction and graph it is stored in. The classes are untouched. */
+	async deleteDisjointWith(aIri: string, bIri: string): Promise<void> {
+		this.assertSafeSparqlIri(aIri, 'class IRI');
+		this.assertSafeSparqlIri(bIri, 'disjoint class IRI');
+		await this.executeUpdate(
+			`${PREFIXES} DELETE WHERE { GRAPH ?g { <${aIri}> owl:disjointWith <${bIri}> } } ; DELETE WHERE { GRAPH ?g { <${bIri}> owl:disjointWith <${aIri}> } }`
 		);
 	}
 
@@ -8137,12 +8453,15 @@ export class SparqlConnector {
 		const graphs = namespaceGraphs(namespaceBaseIri);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?path ?minCount ?maxCount ?requiredForSubclasses ?valueScheme ?psName ?psTarget ${fromClause(graphs.shapes)} WHERE {
+			SELECT ?path ?minCount ?maxCount ?requiredForSubclasses ?severity ?order ?description ?valueScheme ?psName ?psTarget ${fromClause(graphs.shapes)} WHERE {
 				?shape a sh:NodeShape ; sh:property ?ps .
 				?ps sh:path ?path .
 				OPTIONAL { ?ps sh:minCount ?minCount }
 				OPTIONAL { ?ps sh:maxCount ?maxCount }
 				OPTIONAL { ?ps <${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> ?requiredForSubclasses }
+				OPTIONAL { ?ps sh:severity ?severity }
+				OPTIONAL { ?ps sh:order ?order }
+				OPTIONAL { ?ps sh:description ?description }
 				OPTIONAL { ?ps <${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> ?valueScheme . OPTIONAL { ?ps sh:name ?psName } OPTIONAL { ?shape sh:targetClass ?psTarget } }
 			}
 		`);
@@ -8151,6 +8470,8 @@ export class SparqlConnector {
 			minCount: b.minCount ? parseInt(b.minCount.value, 10) : undefined,
 			maxCount: b.maxCount ? parseInt(b.maxCount.value, 10) : undefined,
 			requiredForSubclasses: b.requiredForSubclasses?.value === 'true',
+			...severityField(b),
+			...hintFields(b),
 			...conceptConstraintFields(b)
 		}));
 	}
@@ -8201,22 +8522,20 @@ export class SparqlConnector {
 		return [...byKey.values()];
 	}
 
+	/** The namespace's `rdfs:subClassOf` and `owl:disjointWith` triples, in one request (the disjoint rows ride
+	 *  along so the batched path keeps its constant request count). */
 	async fetchAllSubClassOf(
 		namespaceBaseIri: string = DEFAULT_NAMESPACE_BASE_IRI
-	): Promise<FetchedSubClassOf[]> {
+	): Promise<{ subClassOf: FetchedSubClassOf[]; disjointWith: FetchedDisjointWith[] }> {
 		const graphs = namespaceGraphs(namespaceBaseIri);
 		const results = await this.selectQuery(
-			`${PREFIXES} SELECT ?sub ?super ${fromClause(graphs.schema)} WHERE {
-				?sub rdfs:subClassOf ?super .
+			`${PREFIXES} SELECT ?sub ?super ?disjoint ${fromClause(graphs.schema)} WHERE {
+				{ ?sub rdfs:subClassOf ?super } UNION { ?sub owl:disjointWith ?super . BIND(true AS ?disjoint) }
 				${VOCAB_FILTER('?sub')}
 				${VOCAB_FILTER('?super')}
 			}`
 		);
-		return results.results.bindings.map((b) => ({
-			sub: b.sub.value,
-			super: b.super.value,
-			namespaceBaseIri
-		}));
+		return splitAxiomRows(results.results.bindings, () => namespaceBaseIri);
 	}
 
 	/**
@@ -8345,7 +8664,7 @@ export class SparqlConnector {
 			datatypeRaw,
 			objectRaw,
 			constraints,
-			subClassOf,
+			axioms,
 			individuals,
 			untypedIndividuals,
 			untypedTotal,
@@ -8376,7 +8695,8 @@ export class SparqlConnector {
 			datatypeRaw,
 			objectRaw,
 			constraints,
-			subClassOf,
+			subClassOf: axioms.subClassOf,
+			disjointWith: axioms.disjointWith,
 			individuals,
 			untypedIndividuals,
 			untypedTotal,
@@ -8505,19 +8825,20 @@ export class SparqlConnector {
 			`),
 			run(`
 				${PREFIXES}
-				SELECT ?g ?ptype ?p ?label ?domain ?range ?reverseOf WHERE {
+				SELECT ?g ?ptype ?p ?label ?domain ?range ?reverseOf ?functional WHERE {
 					${schemaValues('?g')}
 					VALUES ?ptype { owl:DatatypeProperty owl:ObjectProperty }
 					GRAPH ?g {
 						?p a ?ptype ; rdfs:domain ?domain ; rdfs:range ?range .
 						OPTIONAL { ?p rdfs:label ?label }
 						OPTIONAL { ?p <${GENERATED_REVERSE_OF_PREDICATE_IRI}> ?reverseOf }
+						OPTIONAL { ?p a owl:FunctionalProperty . BIND(true AS ?functional) }
 					}
 				}
 			`),
 			run(`
 				${PREFIXES}
-				SELECT ?g ?path ?minCount ?maxCount ?requiredForSubclasses ?shape ?target ?valueScheme ?psName WHERE {
+				SELECT ?g ?path ?minCount ?maxCount ?requiredForSubclasses ?severity ?order ?description ?shape ?target ?valueScheme ?psName WHERE {
 					${shapesValues('?g')}
 					GRAPH ?g {
 						?shape a sh:NodeShape .
@@ -8528,6 +8849,9 @@ export class SparqlConnector {
 							OPTIONAL { ?ps sh:minCount ?minCount }
 							OPTIONAL { ?ps sh:maxCount ?maxCount }
 							OPTIONAL { ?ps <${REQUIRED_FOR_SUBCLASSES_PREDICATE_IRI}> ?requiredForSubclasses }
+							OPTIONAL { ?ps sh:severity ?severity }
+							OPTIONAL { ?ps sh:order ?order }
+							OPTIONAL { ?ps sh:description ?description }
 							OPTIONAL { ?ps <${CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI}> ?valueScheme . OPTIONAL { ?ps sh:name ?psName } }
 						}
 					}
@@ -8535,10 +8859,10 @@ export class SparqlConnector {
 			`),
 			run(`
 				${PREFIXES}
-				SELECT ?g ?sub ?super WHERE {
+				SELECT ?g ?sub ?super ?disjoint WHERE {
 					${schemaValues('?g')}
 					GRAPH ?g {
-						?sub rdfs:subClassOf ?super .
+						{ ?sub rdfs:subClassOf ?super } UNION { ?sub owl:disjointWith ?super . BIND(true AS ?disjoint) }
 						${VOCAB_FILTER('?sub')}
 						${VOCAB_FILTER('?super')}
 					}
@@ -8661,6 +8985,7 @@ export class SparqlConnector {
 					objectRaw: [],
 					constraints: [],
 					subClassOf: [],
+					disjointWith: [],
 					individuals: [],
 					untypedIndividuals: [],
 					untypedTotal: 0,
@@ -8695,7 +9020,8 @@ export class SparqlConnector {
 				domain: b.domain.value,
 				range: b.range.value,
 				namespaceBaseIri: ns,
-				generatedReverseOf: b.reverseOf?.value
+				generatedReverseOf: b.reverseOf?.value,
+				...(b.functional ? { functional: true } : {})
 			};
 			const target = raw.get(ns)!;
 			if (b.ptype.value === OWL.DatatypeProperty) target.datatypeRaw.push(property);
@@ -8720,13 +9046,17 @@ export class SparqlConnector {
 				minCount: b.minCount ? parseInt(b.minCount.value, 10) : undefined,
 				maxCount: b.maxCount ? parseInt(b.maxCount.value, 10) : undefined,
 				requiredForSubclasses: b.requiredForSubclasses?.value === 'true',
+				...severityField(b),
+				...hintFields(b),
 				...conceptConstraintFields({ ...b, psTarget: b.target })
 			});
 		}
 		for (const b of subClassRows) {
 			const ns = nsOfSchema.get(b.g.value);
 			if (!ns) continue;
-			raw.get(ns)!.subClassOf.push({ sub: b.sub.value, super: b.super.value, namespaceBaseIri: ns });
+			const split = splitAxiomRows([b], () => ns);
+			raw.get(ns)!.subClassOf.push(...split.subClassOf);
+			raw.get(ns)!.disjointWith.push(...split.disjointWith);
 		}
 		for (const b of labelRows) {
 			const ns = nsOfShapes.get(b.g.value);
@@ -10362,10 +10692,11 @@ export class SparqlConnector {
 		const graphs = namespaceGraphs(namespaceBaseIri);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?p ?label ?domain ?range ?reverseOf ${fromClause(graphs.schema)} WHERE {
+			SELECT ?p ?label ?domain ?range ?reverseOf ?functional ${fromClause(graphs.schema)} WHERE {
 				?p a ${owlType} ; rdfs:domain ?domain ; rdfs:range ?range .
 				OPTIONAL { ?p rdfs:label ?label }
 				OPTIONAL { ?p <${GENERATED_REVERSE_OF_PREDICATE_IRI}> ?reverseOf }
+				OPTIONAL { ?p a owl:FunctionalProperty . BIND(true AS ?functional) }
 			}
 		`);
 		return results.results.bindings.map((b) => ({
@@ -10374,7 +10705,8 @@ export class SparqlConnector {
 			domain: b.domain.value,
 			range: b.range.value,
 			namespaceBaseIri,
-			generatedReverseOf: b.reverseOf?.value
+			generatedReverseOf: b.reverseOf?.value,
+			...(b.functional ? { functional: true } : {})
 		}));
 	}
 
@@ -10419,7 +10751,7 @@ export class SparqlConnector {
 		const allSchemaGraphs = namespaces.map((ns) => namespaceGraphs(ns.baseIri).schema);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?p ?label ?domain ?range ?minCount ?maxCount ${fromClause(graphs.shapes, ...allSchemaGraphs)} WHERE {
+			SELECT ?p ?label ?domain ?range ?minCount ?maxCount ?severity ${fromClause(graphs.shapes, ...allSchemaGraphs)} WHERE {
 				?shape sh:targetClass ?domain ; sh:property ?ps .
 				?ps sh:path ?p .
 				?p a owl:ObjectProperty .
@@ -10430,6 +10762,7 @@ export class SparqlConnector {
 				OPTIONAL { ?p rdfs:label ?label }
 				OPTIONAL { ?ps sh:minCount ?minCount }
 				OPTIONAL { ?ps sh:maxCount ?maxCount }
+				OPTIONAL { ?ps sh:severity ?severity }
 			}
 		`);
 		return results.results.bindings.map((b) => ({
@@ -10442,6 +10775,7 @@ export class SparqlConnector {
 			repeatable: b.maxCount === undefined,
 			minCount: b.minCount !== undefined ? parseInt(b.minCount.value, 10) : undefined,
 			maxCount: b.maxCount !== undefined ? parseInt(b.maxCount.value, 10) : undefined,
+			...severityField(b),
 			relationKind: 'generic' as const
 		}));
 	}

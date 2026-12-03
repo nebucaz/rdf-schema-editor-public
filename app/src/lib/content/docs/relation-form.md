@@ -16,6 +16,9 @@ Entity Node to another, or by editing an existing [Relation Edge](relation-edge)
 - **Required** / **Repeatable** — the same `sh:minCount`/multi-value semantics as an attribute's
   cardinality, shown as `!`/`?`/`[]` on the edge label. Hidden for relations between individuals,
   which have no SHACL shape to constrain.
+- **At most one value (functional)** *(plain class→class relation, not a shared generic one)* — declares the relation
+  `owl:FunctionalProperty`. As for an attribute it is a declaration only; the check on data is `sh:maxCount 1`
+  (**Repeatable** off). No reasoning is done.
 - **Mapping information** *(where offered)* — same purpose as an attribute's, for the plain
   class→class relation flow only.
 - **Define reverse relation** *(where offered)* — adds a second, opposite-direction relation

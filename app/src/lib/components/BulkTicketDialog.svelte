@@ -23,11 +23,24 @@
 	let error = $state<string | null>(null);
 	let running = $state(false);
 
-	onMount(() => {
-		dryRunTickets((...args) => fetch(...args), selection)
-			.then((run) => (plan = run))
+	/** Warnings and infos are left out of a bulk run unless this is ticked (ontologist STORY-496). */
+	let includeLower = $state(false);
+	const effective = $derived<TicketSelection>({ ...selection, includeLowerSeverity: includeLower });
+	const skippedBySeverity = $derived((plan?.skippedBySeverity?.warning ?? 0) + (plan?.skippedBySeverity?.info ?? 0));
+	let seenSkips = $state(false);
+
+	function preview() {
+		plan = null;
+		error = null;
+		dryRunTickets((...args) => fetch(...args), effective)
+			.then((run) => {
+				plan = run;
+				if ((run.skippedBySeverity?.warning ?? 0) + (run.skippedBySeverity?.info ?? 0) > 0) seenSkips = true;
+			})
 			.catch((err) => (error = err instanceof Error ? err.message : 'The preview could not be made'));
-	});
+	}
+
+	onMount(preview);
 
 	const counts = $derived(plan ? bulkCounts(plan) : null);
 	const creatable = $derived(counts ? counts.create + counts.followUp : 0);
@@ -37,7 +50,7 @@
 		error = null;
 		running = true;
 		try {
-			result = await createTickets((...args) => fetch(...args), selection);
+			result = await createTickets((...args) => fetch(...args), effective);
 			onDone();
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'The tickets were not created';
@@ -68,6 +81,13 @@
 			{result ? 'Result of the run.' : 'Preview — nothing has been created yet.'}
 			ServiceNow gets at most {plan.cap} tickets per run; the rest is deferred.
 		</p>
+		{#if !result && (seenSkips || includeLower)}
+			<label class="include-lower">
+				<input type="checkbox" checked={includeLower} onchange={() => { includeLower = !includeLower; preview(); }} />
+				Include warnings and infos
+				{#if skippedBySeverity > 0}<span class="note">({skippedBySeverity} left out: {plan.skippedBySeverity?.warning ?? 0} warning, {plan.skippedBySeverity?.info ?? 0} info)</span>{/if}
+			</label>
+		{/if}
 		{#if !result}
 			<p class="counts">
 				<span>{counts.create} to create</span>
@@ -123,6 +143,14 @@
 </Modal>
 
 <style>
+	.include-lower {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0 0 0.5rem;
+		font-size: 0.85rem;
+	}
+
 	.hint {
 		margin: 0 0 0.5rem;
 		font-size: 0.85rem;

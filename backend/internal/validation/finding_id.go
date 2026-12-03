@@ -26,9 +26,18 @@ func FindingID(v Violation) string {
 	return strings.ToLower(findingIDEncoding.EncodeToString(sum[:]))[:findingIDLength]
 }
 
-// assignFindingIDs sets ID on every violation in place.
+// assignFindingIDs sets ID and SourceConstraintComponent on every violation in place.
 func assignFindingIDs(violations []Violation) {
 	for i := range violations {
 		violations[i].ID = FindingID(violations[i])
+		violations[i].SourceConstraintComponent = ConstraintComponentIri(violations[i].Constraint)
 	}
+}
+
+// IssueID is the stable id of the issue of one individual (spec/issue-per-identity): a short hash of the
+// individual's IRI alone, so every finding of that individual, whatever its rule, path, constraint or type,
+// lands in the same issue. It has the shape of a finding id.
+func IssueID(individualIri string) string {
+	sum := sha256.Sum256([]byte("issue\x00" + individualIri))
+	return strings.ToLower(findingIDEncoding.EncodeToString(sum[:]))[:findingIDLength]
 }

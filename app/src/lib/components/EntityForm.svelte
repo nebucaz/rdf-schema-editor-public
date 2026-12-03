@@ -65,6 +65,14 @@
 		initialConceptIri?: string;
 		/** Gate findings about this class (STORY-327), shown read-only; they never block saving. */
 		gateFindings?: GateFinding[];
+		/** Classes already declared `owl:disjointWith` this one (ontologist STORY-504), edit mode only. */
+		disjointWith?: { iri: string; name: string }[];
+		/** Classes the "Disjoint with" field may offer; this class and the declared partners are left out. */
+		disjointCandidates?: NameableEntity[];
+		/** Adds/removes one disjoint partner at once (no Save needed). The "Disjoint with" field shows only when
+		 *  `onAddDisjoint` is given, in edit mode. A rejection is shown and leaves the list as it was. */
+		onAddDisjoint?: (classIri: string) => Promise<void>;
+		onRemoveDisjoint?: (classIri: string) => Promise<void>;
 		submitLabel: string;
 		onSubmit: (
 			name: string,
@@ -104,12 +112,57 @@
 		concepts = [],
 		initialConceptIri = '',
 		gateFindings = [],
+		disjointWith = [],
+		disjointCandidates = [],
+		onAddDisjoint,
+		onRemoveDisjoint,
 		submitLabel,
 		onSubmit,
 		onSelectExisting,
 		onCancel,
 		rationale = $bindable('')
 	}: Props = $props();
+
+	// -- Disjoint classes (ontologist STORY-504) ----------------------------------------------
+	let disjointList = $state<{ iri: string; name: string }[]>([...disjointWith]);
+	let disjointQuery = $state('');
+	let disjointError = $state<string | null>(null);
+	const MAX_DISJOINT_ROWS = 20;
+	let disjointRows = $derived(
+		disjointQuery.trim()
+			? disjointCandidates
+					.filter(
+						(c) =>
+							c.iri !== iri &&
+							!disjointList.some((d) => d.iri === c.iri) &&
+							c.label.toLowerCase().includes(disjointQuery.trim().toLowerCase())
+					)
+					.slice(0, MAX_DISJOINT_ROWS)
+			: []
+	);
+
+	async function addDisjoint(candidate: NameableEntity) {
+		if (!onAddDisjoint) return;
+		disjointError = null;
+		try {
+			await onAddDisjoint(candidate.iri);
+			disjointList = [...disjointList, { iri: candidate.iri, name: candidate.label }];
+			disjointQuery = '';
+		} catch (err) {
+			disjointError = err instanceof Error ? err.message : 'Something went wrong';
+		}
+	}
+
+	async function removeDisjoint(partner: { iri: string; name: string }) {
+		if (!onRemoveDisjoint) return;
+		disjointError = null;
+		try {
+			await onRemoveDisjoint(partner.iri);
+			disjointList = disjointList.filter((d) => d.iri !== partner.iri);
+		} catch (err) {
+			disjointError = err instanceof Error ? err.message : 'Something went wrong';
+		}
+	}
 
 	const existingKindLabels: Record<string, string> = { class: 'Class', individual: 'Individual' };
 
@@ -388,6 +441,49 @@
 		</label>
 		<p class="hint">Required for a direct subclass of <code>{attr.ownerClassName}</code>.</p>
 	{/each}
+	{#if mode === 'edit' && onAddDisjoint}
+		<div class="disjoint">
+			<span class="disjoint-title">Disjoint with</span>
+			{#if disjointList.length > 0}
+				<ul class="disjoint-list">
+					{#each disjointList as d (d.iri)}
+						<li>
+							<span title={d.iri}>{d.name}</span>
+							<button
+								type="button"
+								class="link"
+								aria-label={`Remove disjoint ${d.name}`}
+								onclick={() => removeDisjoint(d)}>×</button
+							>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<input
+				type="text"
+				bind:value={disjointQuery}
+				placeholder="Add a disjoint class"
+				autocomplete="off"
+				aria-label="Add a disjoint class"
+			/>
+			{#if disjointRows.length > 0}
+				<ul class="picker" role="listbox" aria-label="Disjoint class suggestions">
+					{#each disjointRows as c (c.iri)}
+						<!-- svelte-ignore a11y_click_events_have_key_events -->
+						<li role="option" aria-selected="false" onclick={() => addDisjoint(c)}>
+							{c.label}
+							{#if namespaceLabel(c.iri)}<span class="picker-meta">{namespaceLabel(c.iri)}</span>{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if disjointError}<p class="error">{disjointError}</p>{/if}
+			<p class="hint">
+				A class cannot be both. Stored once, shown on both classes; nothing is inferred from it. In SHACL terms
+				the check is a gate on individuals typed with both.
+			</p>
+		</div>
+	{/if}
 	{#if mode === 'create' && namespaceOptions.length > 0}
 		<label>
 			Namespace
@@ -506,6 +602,41 @@
 	.hint code {
 		font-family: 'SF Mono', Menlo, Consolas, monospace;
 		font-size: 0.75rem;
+	}
+
+	.disjoint {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		font-size: 0.85rem;
+		color: var(--color-text-muted);
+	}
+	.disjoint-list {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.disjoint-list li {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.15rem 0.5rem;
+		border: 1px solid var(--color-border);
+		border-radius: 999px;
+		color: var(--color-text);
+	}
+	.disjoint .link {
+		padding: 0 0.2rem;
+		background: transparent;
+		color: var(--color-text-muted);
+		font-size: 1rem;
+		line-height: 1;
+	}
+	.disjoint .hint {
+		margin: 0;
 	}
 
 	.required-mark {

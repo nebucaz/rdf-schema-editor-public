@@ -52,6 +52,9 @@ type SparqlConstraint struct {
 	Message          string
 	RuleId           string
 	QualityDimension string
+	// Severity and UnknownSeverity as on PropertyConstraint, read from the sh:SPARQLConstraint node.
+	Severity        string
+	UnknownSeverity string
 }
 
 // LoadValidationSnapshot runs the small, fixed set of bulk SPARQL SELECT queries needed to check
@@ -81,6 +84,20 @@ func LoadValidationSnapshot(ctx context.Context, gdb *graphdb.Client) (Validatio
 		return ValidationSnapshot{}, fmt.Errorf("fetch individual asserted triples: %w", err)
 	}
 
+	nestedNotChecked, err := addNestedConstraints(ctx, gdb, ownConstraints)
+	if err != nil {
+		return ValidationSnapshot{}, err
+	}
+	if err := addLogicalConstraints(ctx, gdb, ownConstraints); err != nil {
+		return ValidationSnapshot{}, err
+	}
+	if err := addPairConstraints(ctx, gdb, ownConstraints); err != nil {
+		return ValidationSnapshot{}, err
+	}
+	if err := addListConstraints(ctx, gdb, ownConstraints); err != nil {
+		return ValidationSnapshot{}, fmt.Errorf("fetch sh:in lists: %w", err)
+	}
+
 	sparqlConstraints, notChecked, err := fetchSparqlConstraints(ctx, gdb)
 	if err != nil {
 		return ValidationSnapshot{}, fmt.Errorf("fetch sh:sparql constraints: %w", err)
@@ -90,13 +107,18 @@ func LoadValidationSnapshot(ctx context.Context, gdb *graphdb.Client) (Validatio
 		return ValidationSnapshot{}, fmt.Errorf("fetch ignored property shape keys: %w", err)
 	}
 
+	orBranches, err := fetchUnsupportedOrBranches(ctx, gdb)
+	if err != nil {
+		return ValidationSnapshot{}, fmt.Errorf("fetch unsupported sh:or alternatives: %w", err)
+	}
+
 	return ValidationSnapshot{
 		SubClassOf:        subClassOf,
 		OwnConstraints:    ownConstraints,
 		IndividualTypes:   individualTypes,
 		IndividualValues:  individualValues,
 		SparqlConstraints: sparqlConstraints,
-		NotChecked:        append(notChecked, ignoredKeys...),
+		NotChecked:        append(append(append(notChecked, ignoredKeys...), orBranches...), nestedNotChecked...),
 	}, nil
 }
 
@@ -134,7 +156,7 @@ func fetchSubClassOf(ctx context.Context, gdb *graphdb.Client) (map[string][]str
 // annotations were kept with the shape may have them in the schema graph.
 func fetchOwnConstraints(ctx context.Context, gdb *graphdb.Client) (map[string][]PropertyConstraint, error) {
 	generalQuery := fmt.Sprintf(`
-		SELECT ?class ?shape ?path ?minCount ?maxCount ?datatype ?targetClass ?ruleId ?dimension ?message ?pattern ?flags ?minLength ?uniqueLang WHERE {
+		SELECT ?class ?shape ?path ?minCount ?maxCount ?datatype ?targetClass ?ruleId ?dimension ?message ?pattern ?flags ?minLength ?uniqueLang ?severity ?nodeKind ?maxLength ?minInclusive ?maxInclusive ?minExclusive ?maxExclusive WHERE {
 			GRAPH ?g {
 				?shape a <%s> ; <%s> ?class ; <%s> ?ps .
 				?ps <%s> ?path .
@@ -147,12 +169,19 @@ func fetchOwnConstraints(ctx context.Context, gdb *graphdb.Client) (map[string][
 				OPTIONAL { ?ps <%s> ?flags }
 				OPTIONAL { ?ps <%s> ?minLength }
 				OPTIONAL { ?ps <%s> ?uniqueLang }
+				OPTIONAL { ?ps <%s> ?severity }
+				OPTIONAL { ?ps <%s> ?nodeKind }
+				OPTIONAL { ?ps <%s> ?maxLength }
+				OPTIONAL { ?ps <%s> ?minInclusive }
+				OPTIONAL { ?ps <%s> ?maxInclusive }
+				OPTIONAL { ?ps <%s> ?minExclusive }
+				OPTIONAL { ?ps <%s> ?maxExclusive }
 			}
 			OPTIONAL { GRAPH ?g2 { ?shape <%s> ?ruleId } }
 			OPTIONAL { GRAPH ?g3 { ?shape <%s> ?dimension } }
 		}`,
 		shNodeShape, shTargetClass, shProperty, shPath, shMinCount, shMaxCount, shDatatype, shClass, shMessage,
-		shPattern, shFlags, shMinLength, shUniqueLang,
+		shPattern, shFlags, shMinLength, shUniqueLang, shSeverityIri, shNodeKind, shMaxLength, shMinInclusive, shMaxInclusive, shMinExclusive, shMaxExclusive,
 		armID, armQualityDimension,
 	)
 	generalResult, err := gdb.Select(ctx, generalQuery)
@@ -227,11 +256,26 @@ func fetchOwnConstraints(ctx context.Context, gdb *graphdb.Client) (map[string][
 			n := parseIntBinding(minLength.Value)
 			c.MinLength = &n
 		}
+		if maxLength, ok := binding["maxLength"]; ok {
+			n := parseIntBinding(maxLength.Value)
+			c.MaxLength = &n
+		}
+		for name, target := range map[string]**Bound{"minInclusive": &c.MinInclusive, "maxInclusive": &c.MaxInclusive, "minExclusive": &c.MinExclusive, "maxExclusive": &c.MaxExclusive} {
+			if b, ok := binding[name]; ok && b.Type == "literal" {
+				*target = &Bound{Value: b.Value, Datatype: literalDatatype(b)}
+			}
+		}
 		if uniqueLang, ok := binding["uniqueLang"]; ok && uniqueLang.Value == "true" {
 			c.UniqueLang = true
 		}
+		if nodeKind, ok := binding["nodeKind"]; ok {
+			c.NodeKind = nodeKind.Value
+		}
 		if targetClass, ok := binding["targetClass"]; ok {
 			c.TargetClasses = appendUnique(c.TargetClasses, targetClass.Value)
+		}
+		if severity, ok := binding["severity"]; ok && c.Severity == "" && c.UnknownSeverity == "" {
+			applySeverity(severity.Value, &c.Severity, &c.UnknownSeverity)
 		}
 	}
 
@@ -387,7 +431,7 @@ func parseIntBinding(s string) int {
 // returned as NotChecked with the reason instead.
 func fetchSparqlConstraints(ctx context.Context, gdb *graphdb.Client) ([]SparqlConstraint, []NotChecked, error) {
 	query := fmt.Sprintf(`
-		SELECT ?shape ?class ?sc ?select ?ask ?message ?deactivated ?prefixes ?ruleId ?dimension WHERE {
+		SELECT ?shape ?class ?sc ?select ?ask ?message ?deactivated ?prefixes ?severity ?ruleId ?dimension WHERE {
 			GRAPH ?g {
 				?shape a <%s> ; <%s> ?class ; <%s> ?sc .
 				OPTIONAL { ?sc <%s> ?select }
@@ -395,11 +439,12 @@ func fetchSparqlConstraints(ctx context.Context, gdb *graphdb.Client) ([]SparqlC
 				OPTIONAL { ?sc <%s> ?message }
 				OPTIONAL { ?sc <%s> ?deactivated }
 				OPTIONAL { ?sc <%s> ?prefixes }
+				OPTIONAL { ?sc <%s> ?severity }
 			}
 			OPTIONAL { GRAPH ?g2 { ?shape <%s> ?ruleId } }
 			OPTIONAL { GRAPH ?g3 { ?shape <%s> ?dimension } }
 		}`,
-		shNodeShape, shTargetClass, shSparql, shSelect, shAsk, shMessage, shDeactivated, shPrefixes, armID, armQualityDimension,
+		shNodeShape, shTargetClass, shSparql, shSelect, shAsk, shMessage, shDeactivated, shPrefixes, shSeverityIri, armID, armQualityDimension,
 	)
 	result, err := gdb.Select(ctx, query)
 	if err != nil {
@@ -433,6 +478,9 @@ func fetchSparqlConstraints(ctx context.Context, gdb *graphdb.Client) ([]SparqlC
 		}
 		if v, ok := b["select"]; ok {
 			c.Select = v.Value
+		}
+		if v, ok := b["severity"]; ok && c.Severity == "" && c.UnknownSeverity == "" {
+			applySeverity(v.Value, &c.Severity, &c.UnknownSeverity)
 		}
 		if v, ok := b["ruleId"]; ok && c.RuleId == "" {
 			c.RuleId = v.Value
@@ -484,7 +532,7 @@ func fetchSparqlConstraints(ctx context.Context, gdb *graphdb.Client) ([]SparqlC
 var ignoredPropertyKeys = map[string]bool{
 	rdfType: true, rdfsLabel: true, rdfsComment: true,
 	shPath: true, shMinCount: true, shMaxCount: true, shDatatype: true, shClass: true, shOr: true,
-	shPattern: true, shFlags: true, shMinLength: true, shUniqueLang: true, shMessage: true,
+	shPattern: true, shFlags: true, shMinLength: true, shUniqueLang: true, shMessage: true, shIn: true, shNodeKind: true, shMaxLength: true, shMinInclusive: true, shMaxInclusive: true, shMinExclusive: true, shMaxExclusive: true, shLanguageIn: true, shEquals: true, shDisjoint: true, shLessThan: true, shLessThanOrEquals: true, shNot: true, shAnd: true, shXone: true, shNode: true, shQualifiedValueShape: true, shQualifiedMinCount: true, shQualifiedMaxCount: true, shQualifiedValueShapesDisjoint: true,
 	shNS + "name": true, shNS + "description": true, shNS + "order": true, shNS + "group": true, shNS + "severity": true,
 }
 
@@ -527,6 +575,47 @@ func fetchIgnoredPropertyKeys(ctx context.Context, gdb *graphdb.Client) ([]NotCh
 			construct = "sh:" + strings.TrimPrefix(construct, shNS)
 		}
 		out = append(out, NotChecked{ShapeIri: shape.Value, RuleId: b["ruleId"].Value, Construct: construct, Reason: "not evaluated by the validation engine"})
+	}
+	return out, nil
+}
+
+// fetchUnsupportedOrBranches lists, once per shape and key, the `sh:or` alternatives that use something other than
+// `sh:class` (ontologist STORY-490). SHACL allows a union that mixes a class and a datatype (SHACL for the
+// Practitioner, §6.9); the engine evaluates only the `sh:class` alternatives, so the rest is reported as not
+// checked instead of being dropped silently.
+func fetchUnsupportedOrBranches(ctx context.Context, gdb *graphdb.Client) ([]NotChecked, error) {
+	query := fmt.Sprintf(`
+		SELECT DISTINCT ?shape ?key ?ruleId WHERE {
+			GRAPH ?g { ?shape a <%s> ; <%s> ?ps . ?ps <%s>/<%s>*/<%s> ?branch . ?branch ?key ?value }
+			FILTER(?key != <%s> && ?key != <%s>)
+			OPTIONAL { GRAPH ?g2 { ?shape <%s> ?ruleId } }
+		}`,
+		shNodeShape, shProperty, shOr, rdfRest, rdfFirst, shClass, rdfType, armID,
+	)
+	result, err := gdb.Select(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+
+	seen := map[[2]string]bool{}
+	var out []NotChecked
+	for _, b := range result.Results.Bindings {
+		shape, hasShape := b["shape"]
+		key, hasKey := b["key"]
+		if !hasShape || !hasKey || seen[[2]string{shape.Value, key.Value}] {
+			continue
+		}
+		seen[[2]string{shape.Value, key.Value}] = true
+		construct := key.Value
+		if strings.HasPrefix(construct, shNS) {
+			construct = "sh:" + strings.TrimPrefix(construct, shNS)
+		}
+		out = append(out, NotChecked{
+			ShapeIri:  shape.Value,
+			RuleId:    b["ruleId"].Value,
+			Construct: "sh:or",
+			Reason:    "an alternative using " + construct + " is not evaluated; only sh:class alternatives are checked",
+		})
 	}
 	return out, nil
 }

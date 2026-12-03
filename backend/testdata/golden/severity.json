@@ -1,0 +1,11 @@
+{
+  "description": "sh:severity parsing. severity is the value a finding carries: omitted (empty) for sh:Violation, the default; 'warning' and 'info' otherwise. known=false means an unrecognised value: the finding stays a violation and the shape is reported in notChecked. Consumed by Go (validation.ParseSeverity) and Vitest (parseSeverity).",
+  "vectors": [
+    { "name": "violation is the default and omitted", "iri": "http://www.w3.org/ns/shacl#Violation", "severity": "", "known": true },
+    { "name": "warning", "iri": "http://www.w3.org/ns/shacl#Warning", "severity": "warning", "known": true },
+    { "name": "info", "iri": "http://www.w3.org/ns/shacl#Info", "severity": "info", "known": true },
+    { "name": "absent", "iri": "", "severity": "", "known": true },
+    { "name": "unknown IRI falls back to violation", "iri": "http://example.org/Critical", "severity": "", "known": false },
+    { "name": "wrong case is unknown", "iri": "http://www.w3.org/ns/shacl#warning", "severity": "", "known": false }
+  ]
+}

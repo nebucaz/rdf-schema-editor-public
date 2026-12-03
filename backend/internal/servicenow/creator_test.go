@@ -97,3 +97,19 @@ func TestCreatorFindsByCorrelationPrefixAndKnowsClosedStates(t *testing.T) {
 		t.Errorf("an unrouted finding must be blocked by default: %+v", rt)
 	}
 }
+
+func TestTheTicketDescribesEveryFindingOfTheIndividual(t *testing.T) {
+	i := issues.Issue{ID: "abcdefghij234567", IndividualIri: "http://ns#a", IndividualLabel: "App", Findings: []issues.FindingSnapshot{
+		{ID: "1111111111111111", RuleId: "AC-TECHID-EXIST", Message: "Technische ID fehlt.", Path: "http://ns#id", Constraint: "minLength"},
+		{ID: "2222222222222222", RuleId: "AC-TECHID-FORMAT", Message: "Technische ID ist nicht numerisch.", Path: "http://ns#id", Constraint: "pattern"},
+	}}
+	got := description(issues.TicketRequest{Issue: i})
+	for _, want := range []string{"Finding 1: Technische ID fehlt.", "Finding 2: Technische ID ist nicht numerisch.", "AC-TECHID-FORMAT", "App <http://ns#a>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("description lacks %q:\n%s", want, got)
+		}
+	}
+	if h := issues.TicketHeadline(i); !strings.Contains(h, "AC-TECHID-EXIST") || !strings.Contains(h, "AC-TECHID-FORMAT") {
+		t.Errorf("headline = %q", h)
+	}
+}

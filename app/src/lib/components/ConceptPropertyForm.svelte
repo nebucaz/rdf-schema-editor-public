@@ -1,4 +1,7 @@
 <script lang="ts">
+	import SeveritySelect from './SeveritySelect.svelte';
+	import type { ShapeSeverity } from '#lib/services/shape-severity.js';
+
 	interface Props {
 		/** The concept schemes of the vocabulary namespace. */
 		schemes: { iri: string; name: string }[];
@@ -6,8 +9,10 @@
 		initialSchemeIri?: string;
 		initialRequired?: boolean;
 		initialRepeatable?: boolean;
+		/** `sh:severity` of the constraint; Violation (the default) writes nothing. */
+		initialSeverity?: ShapeSeverity;
 		submitLabel: string;
-		onSubmit: (name: string, schemeIri: string, required: boolean, repeatable: boolean) => Promise<void>;
+		onSubmit: (name: string, schemeIri: string, required: boolean, repeatable: boolean, severity: ShapeSeverity) => Promise<void>;
 		onCancel: () => void;
 	}
 
@@ -17,6 +22,7 @@
 		initialSchemeIri = '',
 		initialRequired = false,
 		initialRepeatable = false,
+		initialSeverity = 'violation',
 		submitLabel,
 		onSubmit,
 		onCancel
@@ -26,6 +32,7 @@
 	let schemeIri = $state(initialSchemeIri || schemes[0]?.iri || '');
 	let required = $state(initialRequired);
 	let repeatable = $state(initialRepeatable);
+	let severity = $state<ShapeSeverity>(initialSeverity);
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
 
@@ -42,7 +49,7 @@
 		error = null;
 		submitting = true;
 		try {
-			await onSubmit(name.trim(), schemeIri, required, repeatable);
+			await onSubmit(name.trim(), schemeIri, required, repeatable, severity);
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Something went wrong';
 		} finally {
@@ -73,6 +80,7 @@
 		<input type="checkbox" bind:checked={repeatable} />
 		Repeatable (allows multiple values)
 	</label>
+	<SeveritySelect bind:value={severity} />
 	{#if error}
 		<p class="error">{error}</p>
 	{/if}

@@ -74,6 +74,19 @@ for (const [label, kind, target] of mappingRows) {
 
 const schema = { classes: [], subClassOf: [] } as unknown as FetchedSchema;
 
+const NS = 'http://example.org/it';
+const classRows = tableAfter('Checking the model against').slice(0, 5);
+const cname = (label: string) => `${NS}#${label.replace(/\s+/g, '')}`;
+const modelSchema = (): FetchedSchema => ({
+	classes: classRows.map(([label]) => ({ iri: cname(label), label, comment: 'c', namespaceBaseIri: NS })),
+	datatypeProperties: [],
+	objectProperties: [],
+	subClassOf: classRows.filter(([, parent]) => parent !== '—').map(([label, parent]) => ({ sub: cname(label), super: cname(parent), namespaceBaseIri: NS })),
+	individuals: [],
+	individualClassRelations: [],
+	individualIndividualRelations: []
+});
+
 describe('worked example: registration', () => {
 	it('is registered in the Ontology Pipeline category after the governance sheet', () => {
 		expect(section).toBeDefined();
@@ -138,5 +151,42 @@ describe('worked example: clean against the gates', () => {
 	it('the taxonomy list names every term', () => {
 		const section4 = text.slice(text.indexOf('## 4. The taxonomy'), text.indexOf('## 5.'));
 		for (const [label, q] of terms) expect(section4).toContain(q ? `${label} (${q})` : label);
+	});
+});
+
+describe('worked example: Ontology 101 and SHACL walk-through (ontologist STORY-494)', () => {
+	const NEW_GATES = [
+		'single-subclass',
+		'too-many-siblings',
+		'multiple-parents',
+		'plural-class-name',
+		'class-name-affixes',
+		'relation-repeats-class',
+		'relation-style-mix',
+		'unused-property'
+	];
+
+	it('the sketch triggers exactly the findings the example documents, from the real gates', () => {
+		const lines = text.split('\n');
+		const head = lines.findIndex((l) => l.includes('| Check | Class | What to do |'));
+		const body = lines.slice(head + 2);
+		const documented = body
+			.slice(0, body.findIndex((l) => !l.trim().startsWith('|')))
+			.map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
+			.map(([check, cls]) => `${check.replace(/`/g, '')}: ${cname(cls)}`)
+			.sort();
+		const found = runGates(modelSchema(), {}, GATES)
+			.filter((f) => NEW_GATES.includes(f.gateId))
+			.map((f) => `${f.gateId}: ${f.elementIri}`)
+			.sort();
+		expect(documented).toHaveLength(2);
+		expect(found).toEqual(documented);
+	});
+
+	it('cites the book by section only and states the constraint as a required attribute', () => {
+		const part = text.slice(text.indexOf('## 10.'));
+		expect(part).toMatch(/Noy & McGuinness, §4/);
+		expect(part).not.toMatch(/pp?\. \d/);
+		expect(part).toContain('sh:minCount 1');
 	});
 });

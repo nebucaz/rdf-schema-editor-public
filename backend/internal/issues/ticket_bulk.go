@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 )
 
 // MaxBulkSelection bounds the issues one bulk request may name or match.
@@ -31,6 +32,9 @@ type TicketSelection struct {
 	Assignee      string   `json:"assignee"`
 	RuleID        string   `json:"ruleId"`
 	IndividualIri string   `json:"individualIri"`
+	// IncludeLowerSeverity turns off the default of leaving out issues whose finding is only a warning or an info
+	// (ontologist STORY-496). Creating a ticket for one issue by hand is never filtered.
+	IncludeLowerSeverity bool `json:"includeLowerSeverity"`
 }
 
 // TicketItem is one issue of a bulk dry-run or run. Action is what the plan is; Result is set by a real run
@@ -59,6 +63,8 @@ type TicketRun struct {
 	DryRun bool         `json:"dryRun"`
 	Cap    int          `json:"cap"`
 	Items  []TicketItem `json:"items"`
+	// SkippedBySeverity counts the issues left out because their severity is `warning` or `info`; empty when none.
+	SkippedBySeverity map[string]int `json:"skippedBySeverity"`
 }
 
 // planned is one selected issue with what the run needs to act on it.
@@ -131,6 +137,10 @@ func (s *Service) planAll(ctx context.Context, sel TicketSelection) ([]*planned,
 	for _, i := range found {
 		p := &planned{issue: i, item: TicketItem{IssueID: i.ID, IndividualLabel: i.IndividualLabel, RuleID: i.RuleId}}
 		out = append(out, p)
+		if i.Severity != "" && !sel.IncludeLowerSeverity {
+			p.item.Action, p.item.Reason = TicketActionSkip, "Severity "+i.Severity+": bulk creation only takes violations by default"
+			continue
+		}
 		plan, err := s.planTicket(i)
 		if err != nil {
 			p.item.Action, p.item.Reason = TicketActionSkip, err.Error()
@@ -165,9 +175,12 @@ func (s *Service) planAll(ctx context.Context, sel TicketSelection) ([]*planned,
 }
 
 func (s *Service) runOf(ps []*planned, dry bool) TicketRun {
-	run := TicketRun{DryRun: dry, Cap: s.ticketOpts.BulkCap, Items: make([]TicketItem, 0, len(ps))}
+	run := TicketRun{DryRun: dry, Cap: s.ticketOpts.BulkCap, Items: make([]TicketItem, 0, len(ps)), SkippedBySeverity: map[string]int{}}
 	for _, p := range ps {
 		run.Items = append(run.Items, p.item)
+		if p.item.Action == TicketActionSkip && p.issue.Severity != "" && strings.HasPrefix(p.item.Reason, "Severity ") {
+			run.SkippedBySeverity[p.issue.Severity]++
+		}
 	}
 	return run
 }

@@ -15,6 +15,11 @@ choosing **Edit** from an existing one's menu.
   into. Only becomes *required* when the class is a direct subclass of the app's configured Catalog
   marker class (Settings). Shows whether the effective value is set directly on this class or
   inherited from an ancestor.
+- **Disjoint with** *(edit mode only)* — classes that can never share an individual (`owl:disjointWith`). Type to
+  find a class in any namespace; it is added at once, and the cross (×) removes it at once, with no Save needed.
+  One triple is stored, in this class's own namespace; both classes list each other. Nothing is inferred from it:
+  the app does not stop you typing an individual with both classes. Deleting a class that other classes
+  declare disjoint with asks first and removes those declarations if you go on.
 - **Required-for-subclass attributes** *(edit mode only, when applicable)* — one input per attribute
   an ancestor class marked "required for direct subclasses"; must be filled in regardless of that
   attribute's own Required checkbox.

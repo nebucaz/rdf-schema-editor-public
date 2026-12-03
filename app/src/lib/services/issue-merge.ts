@@ -18,11 +18,14 @@ export interface IssueCounts {
 }
 
 export function issueCounts(findingIds: string[], issues: Map<string, IssueOutcome>, resolvedBySystem: number): IssueCounts {
+	// An issue is one per individual, so several findings of one individual count once.
+	const seen = new Set<string>();
 	let created = 0;
 	let tracked = 0;
 	for (const id of findingIds) {
 		const issue = issues.get(id);
-		if (!issue) continue;
+		if (!issue || seen.has(issue.issueId)) continue;
+		seen.add(issue.issueId);
 		if (issue.isNew) created++;
 		else tracked++;
 	}

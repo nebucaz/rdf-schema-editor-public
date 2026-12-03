@@ -1,0 +1,18 @@
+{
+  "description": "Property-pair constraints (ontologist STORY-510). 'order' is the literal ordering lessThan/lessThanOrEquals rely on (Go compareLiterals, TS compareLiterals); null means incomparable. 'cases' run the Go engine: path p against the other predicate q.",
+  "order": [
+    { "name": "integers", "a": { "Value": "1", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, "b": { "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, "order": -1 },
+    { "name": "integer and decimal compare as numbers", "a": { "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, "b": { "Value": "2.0", "Datatype": "http://www.w3.org/2001/XMLSchema#decimal" }, "order": 0 },
+    { "name": "dates", "a": { "Value": "2026-02-01", "Datatype": "http://www.w3.org/2001/XMLSchema#date" }, "b": { "Value": "2026-01-01", "Datatype": "http://www.w3.org/2001/XMLSchema#date" }, "order": 1 },
+    { "name": "a number and a date do not compare", "a": { "Value": "1", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, "b": { "Value": "2026-01-01", "Datatype": "http://www.w3.org/2001/XMLSchema#date" }, "order": null },
+    { "name": "plain strings do not compare", "a": { "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, "b": { "Value": "b", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, "order": null }
+  ],
+  "cases": [
+    { "name": "equal sets", "constraint": "equals", "other": "q", "values": [ { "Predicate": "p", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, { "Predicate": "q", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 0 },
+    { "name": "extra value on the other side", "constraint": "equals", "other": "q", "values": [ { "Predicate": "p", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, { "Predicate": "q", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, { "Predicate": "q", "Value": "b", "Datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 1 },
+    { "name": "disjoint with a shared value", "constraint": "disjoint", "other": "q", "values": [ { "Predicate": "p", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" }, { "Predicate": "q", "Value": "a", "Datatype": "http://www.w3.org/2001/XMLSchema#string" } ], "findings": 1 },
+    { "name": "lessThan holds", "constraint": "lessThan", "other": "q", "values": [ { "Predicate": "p", "Value": "1", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, { "Predicate": "q", "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "findings": 0 },
+    { "name": "lessThan fails on equal", "constraint": "lessThan", "other": "q", "values": [ { "Predicate": "p", "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, { "Predicate": "q", "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "findings": 1 },
+    { "name": "lessThanOrEquals holds on equal", "constraint": "lessThanOrEquals", "other": "q", "values": [ { "Predicate": "p", "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" }, { "Predicate": "q", "Value": "2", "Datatype": "http://www.w3.org/2001/XMLSchema#integer" } ], "findings": 0 }
+  ]
+}

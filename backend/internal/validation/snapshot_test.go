@@ -437,10 +437,10 @@ func TestFetchIgnoredPropertyKeys_OncePerShapeAndKey(t *testing.T) {
 			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#path"},"ruleId":{"type":"literal","value":"R"}},
 			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#minLength"},"ruleId":{"type":"literal","value":"R"}},
 			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#message"},"ruleId":{"type":"literal","value":"R"}},
-			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#in"},"ruleId":{"type":"literal","value":"R"}},
-			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#in"},"ruleId":{"type":"literal","value":"R"}},
+			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#hasValue"},"ruleId":{"type":"literal","value":"R"}},
+			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#hasValue"},"ruleId":{"type":"literal","value":"R"}},
 			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://ld.pageagent.com/rdf-schema-editor/schema#valueScheme"}},
-			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#nodeKind"}}
+			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#closed"}}
 		]}}`
 	})
 	defer server.Close()
@@ -451,7 +451,88 @@ func TestFetchIgnoredPropertyKeys_OncePerShapeAndKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertUnscoped(t, *lastQuery)
-	if len(got) != 2 || got[0].Construct != "sh:in" || got[1].Construct != "sh:nodeKind" || got[0].RuleId != "R" || got[0].ShapeIri != "http://ns#S" {
-		t.Errorf("got = %+v, want sh:in and sh:nodeKind once each, and not the rse:valueScheme marker", got)
+	if len(got) != 2 || got[0].Construct != "sh:hasValue" || got[1].Construct != "sh:closed" || got[0].RuleId != "R" || got[0].ShapeIri != "http://ns#S" {
+		t.Errorf("got = %+v, want sh:hasValue and sh:closed once each, and not the rse:valueScheme marker", got)
+	}
+}
+
+func TestFetchUnsupportedOrBranches_ReportsAlternativesThatAreNotClasses(t *testing.T) {
+	server, lastQuery := newCapturingServer(t, func(query string) string {
+		return `{"results":{"bindings":[
+			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#datatype"},"ruleId":{"type":"literal","value":"R"}},
+			{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#datatype"},"ruleId":{"type":"literal","value":"R"}},
+			{"shape":{"type":"uri","value":"http://ns#T"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#nodeKind"}}
+		]}}`
+	})
+	defer server.Close()
+
+	gdb := graphdb.NewClient(config.Config{GraphDBEndpointURL: server.URL})
+	got, err := fetchUnsupportedOrBranches(context.Background(), gdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUnscoped(t, *lastQuery)
+	if len(got) != 2 {
+		t.Fatalf("got = %+v, want one entry per shape and key", got)
+	}
+	if got[0].Construct != "sh:or" || got[0].RuleId != "R" || got[0].ShapeIri != "http://ns#S" || !strings.Contains(got[0].Reason, "sh:datatype") {
+		t.Errorf("got[0] = %+v, want sh:or on S naming sh:datatype", got[0])
+	}
+	if !strings.Contains(got[1].Reason, "sh:nodeKind") {
+		t.Errorf("got[1] = %+v, want the reason to name sh:nodeKind", got[1])
+	}
+}
+
+func TestLoadValidationSnapshot_ReportsMixedShOrAsNotChecked(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("parse form: %v", err)
+		}
+		query := r.FormValue("query")
+		w.Header().Set("Content-Type", "application/sparql-results+json")
+		if strings.Contains(query, "?branch") {
+			fmt.Fprint(w, `{"results":{"bindings":[{"shape":{"type":"uri","value":"http://ns#S"},"key":{"type":"uri","value":"http://www.w3.org/ns/shacl#datatype"}}]}}`)
+			return
+		}
+		fmt.Fprint(w, `{"results":{"bindings":[]}}`)
+	}))
+	defer server.Close()
+
+	gdb := graphdb.NewClient(config.Config{GraphDBEndpointURL: server.URL})
+	snapshot, err := LoadValidationSnapshot(context.Background(), gdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.NotChecked) != 1 || snapshot.NotChecked[0].Construct != "sh:or" {
+		t.Errorf("NotChecked = %+v, want one sh:or entry for the datatype alternative", snapshot.NotChecked)
+	}
+}
+
+// ontologist STORY-498: new property shapes are named IRIs. The loader reads `?ps` by pattern only, so
+// it must not depend on the node being blank, and the constraint (hence the finding id, which uses the
+// NodeShape IRI) is identical for both kinds.
+func TestFetchOwnConstraints_NamedPropertyShapeSameAsBlank(t *testing.T) {
+	server, lastQuery := newCapturingServer(t, func(query string) string {
+		if strings.Contains(query, "rdf-syntax-ns#rest") {
+			return `{"results":{"bindings":[]}}`
+		}
+		return `{"results":{"bindings":[
+			{"class":{"type":"uri","value":"http://ns#Person"},"shape":{"type":"uri","value":"http://ns/shapes#PersonShape"},"path":{"type":"uri","value":"http://ns#name"},"minCount":{"type":"literal","value":"1"}}
+		]}}`
+	})
+	defer server.Close()
+
+	gdb := graphdb.NewClient(config.Config{GraphDBEndpointURL: server.URL})
+	own, err := fetchOwnConstraints(context.Background(), gdb)
+	if err != nil {
+		t.Fatalf("fetchOwnConstraints() error = %v", err)
+	}
+	for _, forbidden := range []string{"isBlank", "isIRI", "BNODE"} {
+		if strings.Contains(*lastQuery, forbidden) {
+			t.Errorf("loader query restricts the property shape's node kind (%s)", forbidden)
+		}
+	}
+	if got := own["http://ns#Person"]; len(got) != 1 || got[0].ShapeIri != "http://ns/shapes#PersonShape" || got[0].Path != "http://ns#name" {
+		t.Fatalf("own[Person] = %+v", got)
 	}
 }

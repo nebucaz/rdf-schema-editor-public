@@ -43,6 +43,14 @@ A banner above the result appears when the run could not check some constraints:
 shapes are not checked by this report", with a list of the rule, the construct and the reason. No banner
 means every constraint the shapes declare was checked.
 
+## Severity
+
+A shape may carry `sh:severity` (`sh:Warning` or `sh:Info`; without it a finding is a **Violation**, the SHACL default). When
+the run has any warning or info finding, a **Severity** filter appears next to Group by (all three levels are shown by
+default), each such row gets a badge before its message, and the summary adds the count per level. A finding keeps its id
+and its issue when the severity of its shape changes. A severity value that is none of the three is reported as a
+violation and listed as not checked. You set it per constraint with the **Severity** select in the attribute, relation and concept property forms (Violation writes nothing, so an untouched shape stays as it was). The exports carry a `severity` column or field with `violation`, `warning` or `info`.
+
 ## Export
 
 The **Export** menu is available after a run and exports what is on screen: the findings left visible by
@@ -60,6 +68,7 @@ namespace.
 
 ## Related
 
-- [Validation issues](validation-issues) — the persistent issue per finding, its lifecycle and the Issues page.
+- [SHACL basics and constraint support](shacl-basics) — which constraints the report checks and which it lists as not checked.
+- [Validation issues](validation-issues) — the persistent issue per identity, its lifecycle and the Issues page.
 - [SHACL/structural validation](shacl-validation) — what's actually being checked and when.
 - [The `/identities` area](identities-area) — where a violation's individual link leads.

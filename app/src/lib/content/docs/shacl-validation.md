@@ -25,7 +25,7 @@ well-formedness and structural sanity, not constraint evaluation.
 A separate, on-demand check: real SHACL constraint validation of every individual in the graph
 against the shapes graph, run from the [Validation Report View](validation-report-view). This is
 what actually evaluates the supported constraints against real data, producing a per-individual list
-of violations, grouped by identity by default, each with the offending value, and exportable as CSV, JSON,
+of violations, grouped by identity by default, each with the offending value, and exportable as CSV, JSON, standard SHACL report Turtle (`sh:ValidationReport`),
 Markdown or PDF. Nothing is cached — each run starts fresh.
 
 **What is checked.** On a property shape: `sh:minCount`, `sh:maxCount`, `sh:datatype`, `sh:class`
@@ -43,6 +43,7 @@ found among the checked constraints".
 
 ## Related
 
+- [SHACL basics and constraint support](shacl-basics) — what each constraint means and which ones this app authors and checks.
 - [Validation Report View](validation-report-view) — where to read the SHACL constraint-violation
   report.
 - [Triples Panel](triples-panel) — where save-time validation issues surface inline during editing.

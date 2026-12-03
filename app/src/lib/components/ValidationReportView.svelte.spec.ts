@@ -100,7 +100,7 @@ describe('ValidationReportView envelope', () => {
 const posts = () =>
 	((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit | undefined][]).filter(([, i]) => i?.method === 'POST').length;
 
-const finding = (over: Partial<typeof violation> & { value?: string }) => ({ ...violation, ...over });
+const finding = (over: Partial<typeof violation> & { value?: string; severity?: 'warning' | 'info' }) => ({ ...violation, ...over });
 
 describe('ValidationReportView rules and grouping', () => {
 	it('shows the rule id with the shape IRI as title and the German message unmodified', async () => {
@@ -400,7 +400,7 @@ describe('ValidationReportView export menu', () => {
 		await runWith();
 		expect(exportButton().disabled).toBe(false);
 		await openMenu();
-		for (const name of ['CSV', 'JSON', 'Markdown', 'PDF']) expect(screen.getByRole('menuitem', { name })).toBeTruthy();
+		for (const name of ['CSV', 'JSON', 'Markdown', 'Turtle (sh:ValidationReport)', 'PDF']) expect(screen.getByRole('menuitem', { name })).toBeTruthy();
 	});
 
 	it('downloads the CSV of the visible findings with name and MIME type', async () => {
@@ -698,14 +698,14 @@ describe('ValidationReportView deep link (STORY-390)', () => {
 		expect(document.querySelector('.focused-finding')).toBeNull();
 	});
 
-	it('links a finding that is no longer in the run to its issue', async () => {
+	it('links a finding that is no longer in the run to the issues', async () => {
 		respondWith(reconciled);
 		render(ValidationReportView, { props: { findingParam: 'cccccccccccccccc' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Run Validation' }));
 		await screen.findByText('bob problem');
 		expect(screen.getByText(/not in this run/)).toBeTruthy();
-		const link = screen.getByRole('link', { name: 'Open its issue' });
-		expect(link.getAttribute('href')).toContain('/issues?issue=cccccccccccccccc');
+		const link = screen.getByRole('link', { name: 'Open the issues' });
+		expect(link.getAttribute('href')).toMatch(/\/issues$/);
 	});
 
 	it('copies an absolute link to the finding', async () => {
@@ -798,5 +798,65 @@ describe('ValidationReportView stored report (STORY-393)', () => {
 		const link = row.querySelector('a[href*="/issues?issue=bbbbbbbbbbbbbbbb"]') as HTMLAnchorElement;
 		expect(link.textContent?.trim()).toBe('bbbbbbbbbbbbbbbb');
 		expect(row.querySelector('.status-chip')).toBeNull();
+	});
+});
+
+describe('ValidationReportView severity (ontologist STORY-496)', () => {
+	const mixed = () => ({
+		violations: [
+			finding({ id: 'aaaaaaaaaaaaaaaa', individualIri: 'http://ns#a', individualLabel: 'Anna', message: 'hard rule' }),
+			finding({ id: 'bbbbbbbbbbbbbbbb', individualIri: 'http://ns#b', individualLabel: 'Bruno', message: 'soft rule', severity: 'warning' }),
+			finding({ id: 'cccccccccccccccc', individualIri: 'http://ns#c', individualLabel: 'Clara', message: 'hint rule', severity: 'info' })
+		],
+		notChecked: []
+	});
+
+	it('shows no severity controls or badges when every finding is a violation', async () => {
+		respondWith({ violations: [violation], notChecked: [] });
+		await run();
+		await screen.findByText('Alice');
+		expect(screen.queryByRole('group', { name: 'Severity' })).toBeNull();
+		expect(document.querySelector('.severity-badge')).toBeNull();
+	});
+
+	it('shows a badge, counts per level and all findings by default', async () => {
+		respondWith(mixed());
+		await run();
+		await screen.findByText('Anna');
+		expect(screen.getByText('Bruno')).toBeTruthy();
+		expect(screen.getByText('Clara')).toBeTruthy();
+		expect([...document.querySelectorAll('.severity-badge')].map((b) => b.textContent)).toEqual(['Warning', 'Info']);
+		expect(screen.getByText('Violation: 1')).toBeTruthy();
+		expect(screen.getByText('Warning: 1')).toBeTruthy();
+		expect(screen.getByText('Info: 1')).toBeTruthy();
+	});
+
+	it('filters by severity and can show everything again', async () => {
+		respondWith(mixed());
+		await run();
+		await screen.findByText('Anna');
+		const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+		expect(['Violation', 'Warning', 'Info'].map((n) => box(n).checked)).toEqual([true, true, true]);
+		await fireEvent.click(box('Warning'));
+		await fireEvent.click(box('Info'));
+		expect(screen.getByText('Anna')).toBeTruthy();
+		expect(screen.queryByText('Bruno')).toBeNull();
+		expect(screen.queryByText('Clara')).toBeNull();
+		expect(screen.getByText('1 finding in 1 identity')).toBeTruthy();
+		await fireEvent.click(box('Warning'));
+		expect(screen.getByText('Bruno')).toBeTruthy();
+		expect(screen.queryByText('Clara')).toBeNull();
+	});
+
+	it('explains an empty result caused by the severity filter and offers to undo it', async () => {
+		respondWith({ violations: [finding({}), finding({ severity: 'warning', individualIri: 'http://ns#z', individualLabel: 'Zed' })], notChecked: [] });
+		await run();
+		await screen.findByText('Alice');
+		const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+		await fireEvent.click(box('Violation'));
+		await fireEvent.click(box('Warning'));
+		expect(await screen.findByText(/hidden by the current namespace or severity filter/)).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Show all severities' }));
+		expect(await screen.findByText('Zed')).toBeTruthy();
 	});
 });

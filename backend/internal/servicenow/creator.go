@@ -133,16 +133,19 @@ func description(req issues.TicketRequest) string {
 			fmt.Fprintf(&b, "%s: %s\n", label, v)
 		}
 	}
-	line("Finding", i.Message)
-	line("Rule", i.RuleId)
 	line("Individual", strings.TrimSpace(i.IndividualLabel+" <"+i.IndividualIri+">"))
-	line("Property", i.Path)
-	line("Constraint", i.Constraint)
-	line("Quality dimension", i.QualityDimension)
-	line("Shape", i.ShapeIri)
-	if i.Value != nil {
-		line("Offending value", *i.Value)
+	for n, f := range issues.FindingsOf(i) {
+		fmt.Fprintf(&b, "\nFinding %d: %s\n", n+1, f.Message)
+		line("  Rule", f.RuleId)
+		line("  Property", f.Path)
+		line("  Constraint", f.Constraint)
+		line("  Quality dimension", f.QualityDimension)
+		line("  Shape", f.ShapeIri)
+		if f.Value != nil {
+			line("  Offending value", *f.Value)
+		}
 	}
+	b.WriteString("\n")
 	if req.PreviousNumber != "" {
 		line("Follow-up of", req.PreviousNumber+" (the finding returned after that ticket was closed)")
 	}

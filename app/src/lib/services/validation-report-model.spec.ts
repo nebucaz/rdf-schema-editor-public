@@ -6,6 +6,7 @@ import {
 	summarize,
 	valueCell,
 	findingKey,
+	filterBySeverity,
 	type ValidationFinding
 } from './validation-report-model.js';
 
@@ -121,7 +122,7 @@ describe('summarize', () => {
 	});
 
 	it('is all zero for no findings', () => {
-		expect(summarize([])).toEqual({ findings: 0, identities: 0, byRule: [], byDimension: [] });
+		expect(summarize([])).toEqual({ findings: 0, identities: 0, byRule: [], byDimension: [], bySeverity: { violation: 0, warning: 0, info: 0 } });
 	});
 });
 
@@ -161,5 +162,23 @@ describe('findingKey', () => {
 
 	it('is unique across the 22 ITAM findings', () => {
 		expect(new Set(itam.map(findingKey)).size).toBe(22);
+	});
+});
+
+describe('findingKey and severity (ontologist STORY-495)', () => {
+	it('does not depend on the severity of the finding', () => {
+		expect(findingKey(finding({ severity: 'warning' }))).toBe(findingKey(finding()));
+		expect(findingKey(finding({ severity: 'info' }))).toBe(findingKey(finding({ severity: 'warning' })));
+	});
+});
+
+describe('severity in the model (ontologist STORY-496)', () => {
+	const fs = [finding(), finding({ severity: 'warning' }), finding({ severity: 'warning' }), finding({ severity: 'info' })];
+	it('counts per level', () => expect(summarize(fs).bySeverity).toEqual({ violation: 1, warning: 2, info: 1 }));
+	it('shows everything by default and filters on the chosen levels', () => {
+		expect(filterBySeverity(fs, new Set())).toHaveLength(4);
+		expect(filterBySeverity(fs, new Set(['violation', 'warning', 'info'] as const))).toHaveLength(4);
+		expect(filterBySeverity(fs, new Set(['warning'] as const))).toHaveLength(2);
+		expect(filterBySeverity(fs, new Set(['violation', 'info'] as const))).toHaveLength(2);
 	});
 });

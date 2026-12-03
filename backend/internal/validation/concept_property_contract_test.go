@@ -96,7 +96,7 @@ func TestIgnoredPropertyKeys_TheValueSchemeMarkerIsNotReportedAsNotChecked(t *te
 			t.Errorf("isIgnoredPropertyKey(%q) = false, want true", key)
 		}
 	}
-	if isIgnoredPropertyKey("http://www.w3.org/ns/shacl#in") {
-		t.Error("sh:in must still be reported as not checked")
+	if isIgnoredPropertyKey("http://www.w3.org/ns/shacl#hasValue") {
+		t.Error("sh:hasValue must still be reported as not checked")
 	}
 }

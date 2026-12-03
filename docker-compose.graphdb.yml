@@ -1,0 +1,9 @@
+services:
+  graphdb:
+    image: ontotext/graphdb:latest
+    container_name: graphdb
+    ports:
+      - "7201:7200"
+    volumes:
+      - ./graphdb-data:/opt/graphdb/home
+    restart: unless-stopped

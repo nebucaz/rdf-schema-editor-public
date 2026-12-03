@@ -139,8 +139,13 @@
 						</td>
 					{/if}
 					<td title={issue.individualIri}>{issue.individualLabel || issue.individualIri}</td>
-					<td>{issue.message}</td>
-					<td title={issue.shapeIri}>{issue.ruleId}</td>
+					<td>
+						{#if issue.severity}<span class="severity-chip severity-{issue.severity}">{issue.severity === 'warning' ? 'Warning' : 'Info'}</span>{/if}
+						{issue.message}
+						{#if issue.findings.length > 1}<span class="more-findings">+{issue.findings.length - 1} more</span>{/if}
+						{#if issue.newFindings}<span class="new-findings" title="A finding appeared after this issue was resolved">new findings</span>{/if}
+					</td>
+					<td title={issue.shapeIri}>{[...new Set(issue.findings.map((f) => f.ruleId).filter(Boolean))].join(', ') || issue.ruleId}</td>
 					<td>
 						<span class="status-chip status-{issue.status}">{issue.status}</span>
 						{#if issue.resolvedBy === 'system'}<span class="auto-note">auto-resolved</span>{/if}
@@ -417,6 +422,23 @@
 		cursor: default;
 	}
 
+	.severity-chip {
+		display: inline-block;
+		margin-right: 0.4rem;
+		padding: 0 0.4rem;
+		border-radius: 999px;
+		font-size: 0.72rem;
+		font-weight: 600;
+		border: 1px solid var(--color-border);
+		color: var(--color-text-muted);
+	}
+
+	.severity-warning {
+		color: var(--color-warning);
+		background: var(--color-warning-bg);
+		border-color: transparent;
+	}
+
 	.status-chip {
 		display: inline-block;
 		padding: 0.05rem 0.45rem;
@@ -503,6 +525,13 @@
 		background: var(--color-warning-bg);
 		color: var(--color-warning);
 		font-size: 0.75rem;
+	}
+
+	.more-findings,
+	.new-findings {
+		margin-left: 0.4rem;
+		font-size: 0.75rem;
+		color: var(--color-text-muted);
 	}
 
 	.auto-note {

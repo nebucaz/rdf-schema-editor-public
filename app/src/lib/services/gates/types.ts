@@ -68,5 +68,8 @@ export interface GateOptions {
 export interface Gate {
 	id: string;
 	stage: PipelineStage;
+	/** The schema variant the gate reads; `full` adds individuals. Absent means `schema` is enough. A gate given a
+	 *  schema without what it needs reports nothing. */
+	needs?: 'schema' | 'full';
 	run(schema: FetchedSchema, options: GateOptions): GateFinding[];
 }
