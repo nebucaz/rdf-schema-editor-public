@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, parseSkosCsv, readCsvHeaders } from './skos-import-csv';
+import { applyDefaultLanguage, parseCsv, parseSkosCsv, readCsvHeaders } from './skos-import-csv';
 import { buildImportPlan, parseSkosTurtle, type PlanEntry } from './skos-import';
 import { serializeSkosCsv } from './skos-export-csv';
 import { fixtureVocabulary } from './skos-fixture';
@@ -17,6 +17,34 @@ describe('parseCsv (STORY-416)', () => {
 	it('reads quotes, doubled quotes, embedded newlines, CRLF and a BOM', () => {
 		const text = '﻿a,b\r\n"x, y","say ""hi"""\r\n"line1\nline2",z\r\n';
 		expect(parseCsv(text)).toEqual([['a', 'b'], ['x, y', 'say "hi"'], ['line1\nline2', 'z']]);
+	});
+});
+
+describe('applyDefaultLanguage (STORY-624)', () => {
+	it('returns the map unchanged when no language is given', () => {
+		expect(applyDefaultLanguage(['prefLabel'], { a: 'b' }, '')).toEqual({ a: 'b' });
+		expect(applyDefaultLanguage(['prefLabel'], { a: 'b' }, '   ')).toEqual({ a: 'b' });
+	});
+
+	it('tags an untagged, recognized language-bearing column and leaves an already-tagged one alone', () => {
+		const result = applyDefaultLanguage(['prefLabel', 'definition@en'], {}, 'de');
+		expect(result.prefLabel).toBe('prefLabel@de');
+		expect(result['definition@en']).toBeUndefined();
+	});
+
+	it('leaves a non-language-bearing field (scheme, iri, notation, broader, related) untouched', () => {
+		const result = applyDefaultLanguage(['scheme', 'iri', 'notation', 'broader', 'related'], {}, 'de');
+		expect(result).toEqual({});
+	});
+
+	it('applies the default through an explicit columnMap entry mapping an unknown header to a bare field', () => {
+		const result = applyDefaultLanguage(['Begriff'], { Begriff: 'prefLabel' }, 'fr');
+		expect(result.Begriff).toBe('prefLabel@fr');
+	});
+
+	it('does not override a columnMap entry that already carries its own @lang', () => {
+		const result = applyDefaultLanguage(['Begriff'], { Begriff: 'prefLabel@en' }, 'fr');
+		expect(result.Begriff).toBe('prefLabel@en');
 	});
 });
 
@@ -50,7 +78,7 @@ describe('parseSkosCsv (STORY-416)', () => {
 		expect(byIri.get(ci('Dog'))!.broader).toEqual([ci('Animal')]);
 		expect(byIri.get(ci('Puppy'))!.broader).toEqual([ci('Dog')]);
 		expect(byIri.get(ci('Cat'))!.broader).toEqual([ci('Animal')]);
-		expect(parsed.schemes.map((s) => s.name)).toEqual(['Glossary']);
+		expect(parsed.schemes.map((s) => s.name)).toEqual([[{ text: 'Glossary', lang: '' }]]);
 	});
 
 	it('both layouts give the same plan as the equivalent Turtle file', () => {

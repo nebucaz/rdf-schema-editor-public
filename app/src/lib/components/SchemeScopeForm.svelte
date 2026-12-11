@@ -101,10 +101,10 @@
 		<p class="error" role="alert">{error}</p>
 	{/if}
 	{#if saved}
-		<p class="saved" role="status">Scope saved.</p>
+		<p class="saved" role="status">Saved.</p>
 	{/if}
 	<div class="actions">
-		<button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save scope'}</button>
+		<button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save details'}</button>
 	</div>
 </form>
 

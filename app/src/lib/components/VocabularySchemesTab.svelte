@@ -4,6 +4,7 @@
 	 *  the concept schemes with their counts, Add scheme above the list, and the selected scheme's scope and metadata
 	 *  forms and actions beside it. Counts come from the concepts the page already holds. */
 	import PagedListShell from '#lib/components/PagedListShell.svelte';
+	import SchemeLanguageForm from '#lib/components/SchemeLanguageForm.svelte';
 	import SchemeScopeForm from '#lib/components/SchemeScopeForm.svelte';
 	import { clampPage } from '#lib/services/list-paging.js';
 	import { DEFAULT_LIST_STATE, patchListState, type ListUrlState } from '#lib/services/list-url-state.js';
@@ -11,7 +12,7 @@
 	import { schemeIdForIri } from '#lib/services/scheme-id.js';
 	import { buildSchemeRows, filterSchemeRows } from '#lib/services/scheme-rows.js';
 	import type { SchemeMetadata } from '#lib/services/scheme-metadata.js';
-	import type { Concept, ConceptScheme, SchemeScope } from '#lib/services/skos-concept.js';
+	import { schemeDisplayName, taggedTexts, type Concept, type ConceptScheme, type LangText, type SchemeScope } from '#lib/services/skos-concept.js';
 	import { appUrl } from '#lib/utils/urls.js';
 
 	const PAGE_SIZE = 25;
@@ -26,6 +27,7 @@
 		onStateChange: (next: ListUrlState) => void;
 		/** Creates the scheme and resolves with its IRI. */
 		onAdd: (draft: { name: string; description: string }) => Promise<string>;
+		onSaveLanguage: (schemeIri: string, name: LangText[], description: LangText[]) => Promise<void>;
 		onSaveScope: (schemeIri: string, scope: SchemeScope) => Promise<void>;
 		onSaveMetadata: (schemeIri: string, metadata: SchemeMetadata) => Promise<void>;
 		/** Without `force` a scheme with concepts or references is refused and what blocks it comes back. */
@@ -35,7 +37,7 @@
 		) => Promise<{ deleted: boolean; concepts: string[]; linkedClasses: string[]; conceptProperties: string[]; collections: string[] }>;
 	}
 
-	let { core, schemes, concepts, listState, onStateChange, onAdd, onSaveScope, onSaveMetadata, onDelete, initialSelectedIri = null }: Props = $props();
+	let { core, schemes, concepts, listState, onStateChange, onAdd, onSaveLanguage, onSaveScope, onSaveMetadata, onDelete, initialSelectedIri = null }: Props = $props();
 
 	/* svelte-ignore state_referenced_locally */
 	let selectedIri = $state<string | null>(initialSelectedIri);
@@ -151,7 +153,7 @@
 
 	<section class="detail" aria-label="Scheme">
 		{#if selected && selectedRow}
-			<h2>{selectedRow.name}</h2>
+			<h2>{taggedTexts(selected.name).join(', ') || schemeDisplayName(selected)}</h2>
 			<p class="actions">
 				<button type="button" onclick={() => openConcepts(selected.iri)} data-testid="scheme-open-concepts">Open concepts</button>
 				<a href={appUrl(`/taxonomy?scheme=${encodeURIComponent(selected.iri)}`)} data-testid="scheme-taxonomy-link">Open taxonomy</a>
@@ -160,6 +162,7 @@
 			</p>
 			{#if deleteError}<p class="error" role="alert">{deleteError}</p>{/if}
 			{#key selected.iri}
+				<SchemeLanguageForm scheme={selected} onSave={(name, description) => onSaveLanguage(selected.iri, name, description)} />
 				<SchemeScopeForm
 					scheme={selected}
 					onSave={(scope) => onSaveScope(selected.iri, scope)}
@@ -262,8 +265,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: 6px;
 	}
-	.buttons,
-	.danger {
+	button.danger {
 		color: var(--color-error);
 		border-color: var(--color-error);
 	}
@@ -272,6 +274,15 @@
 		gap: 0.75rem;
 		align-items: center;
 		flex-wrap: wrap;
+		margin-bottom: 1rem;
+	}
+	.actions a {
+		padding: 0.3rem 0.8rem;
+		border: 1px solid var(--color-accent);
+		border-radius: 6px;
+		color: var(--color-accent);
+		font-size: 0.85rem;
+		text-decoration: none;
 	}
 	label {
 		display: flex;

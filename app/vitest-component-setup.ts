@@ -16,3 +16,16 @@ if (typeof ResizeObserver === 'undefined') {
 		disconnect() {}
 	};
 }
+
+// jsdom's Blob/File has no `arrayBuffer()` (schemes-lang STORY-628: `read-excel-file`'s universal build needs
+// it to read an uploaded `.xlsx` File); FileReader is implemented, so bridge through it.
+if (typeof Blob !== 'undefined' && typeof Blob.prototype.arrayBuffer !== 'function') {
+	Blob.prototype.arrayBuffer = function (this: Blob): Promise<ArrayBuffer> {
+		return new Promise((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result as ArrayBuffer);
+			reader.onerror = () => reject(reader.error);
+			reader.readAsArrayBuffer(this);
+		});
+	};
+}

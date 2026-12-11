@@ -15,7 +15,9 @@ import {
 import type { BackfillWrite } from './concept-backfill';
 import {
 	CONCEPT_STATUSES,
+	schemeDisplayName,
 	validateConceptDraft,
+	validateSchemeLangTexts,
 	validateStatusChange,
 	type Concept,
 	type ConceptDraft,
@@ -6189,60 +6191,118 @@ export class SparqlConnector {
 		return new Date().toISOString().slice(0, 10);
 	}
 
-	async insertConceptScheme(coreBaseIri: string, scheme: { name: string; description: string }): Promise<string> {
+	/** Writes the initial name as `skos:prefLabel` (one triple per language) instead of the legacy
+	 *  `rdfs:label` — `fetchConceptSchemes` still falls back to `rdfs:label` for schemes that predate
+	 *  this model. Description stays `rdfs:comment`, one triple per language. */
+	async insertConceptScheme(coreBaseIri: string, scheme: { name: LangText[]; description: LangText[] }): Promise<string> {
 		const vocab = this.vocabGraph(coreBaseIri);
-		const name = scheme.name.trim();
-		if (!name) throw new Error('Scheme name must not be empty');
-		const iri = conceptSchemeIri(name, coreBaseIri);
+		const errors = validateSchemeLangTexts(scheme.name, scheme.description);
+		if (errors.length) throw new Error(errors[0]);
+		const primary = scheme.name.find((v) => v.text.trim())?.text.trim();
+		if (!primary) throw new Error('Scheme name must not be empty');
+		const iri = conceptSchemeIri(primary, coreBaseIri);
 		this.assertSafeSparqlIri(iri, 'concept scheme IRI');
 		if (await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${iri}> ?p ?o }`)) {
-			throw new Error(`A scheme "${name}" already exists (${iri})`);
+			throw new Error(`A scheme "${primary}" already exists (${iri})`);
 		}
-		const description = scheme.description.trim();
-		const comment = description ? ` ; rdfs:comment "${this.escapeString(description)}"` : '';
+		const names = scheme.name.filter((v) => v.text.trim()).map((v) => `<${iri}> <${SKOS.prefLabel}> ${this.langLiteral(v)} .`);
+		const descriptions = scheme.description.filter((v) => v.text.trim()).map((v) => `<${iri}> rdfs:comment ${this.langLiteral(v)} .`);
 		await this.executeUpdate(
-			`${PREFIXES} INSERT DATA { ${inGraph(`<${iri}> a <${SKOS.ConceptScheme}> ; rdfs:label "${this.escapeString(name)}"${comment} .`, vocab)} }`
+			`${PREFIXES} INSERT DATA { ${inGraph(`<${iri}> a <${SKOS.ConceptScheme}> . ${names.join(' ')} ${descriptions.join(' ')}`, vocab)} }`
 		);
 		return iri;
+	}
+
+	/** Replaces a scheme's `skos:prefLabel`s (one per language) with `names`. Never touches the legacy
+	 *  `rdfs:label` a pre-STORY-620 scheme may still carry — read-fallback, not a migration. */
+	async updateConceptSchemeName(coreBaseIri: string, schemeIri: string, names: LangText[]): Promise<void> {
+		const vocab = this.vocabGraph(coreBaseIri);
+		this.assertSafeSparqlIri(schemeIri, 'concept scheme IRI');
+		const errors = validateSchemeLangTexts(names, []);
+		if (errors.length) throw new Error(errors[0]);
+		if (!(await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${schemeIri}> a <${SKOS.ConceptScheme}> }`))) {
+			throw new Error(`Concept scheme ${schemeIri} not found`);
+		}
+		// Built before the template: the cross-graph guard's lexer cannot follow braces in a nested template.
+		const del = 'DELETE WHERE { ' + inGraph(`<${schemeIri}> <${SKOS.prefLabel}> ?old .`, vocab) + ' }';
+		const filled = names.filter((v) => v.text.trim()).map((v) => `<${schemeIri}> <${SKOS.prefLabel}> ${this.langLiteral(v)} .`);
+		const insert = filled.length ? 'INSERT DATA { ' + inGraph(filled.join(' '), vocab) + ' }' : '';
+		await this.executeUpdate(`${PREFIXES} ${del} ; ${insert}`);
+	}
+
+	/** Replaces a scheme's `rdfs:comment`s (one per language) with `descriptions`. */
+	async updateConceptSchemeDescription(coreBaseIri: string, schemeIri: string, descriptions: LangText[]): Promise<void> {
+		const vocab = this.vocabGraph(coreBaseIri);
+		this.assertSafeSparqlIri(schemeIri, 'concept scheme IRI');
+		const errors = validateSchemeLangTexts([], descriptions);
+		if (errors.length) throw new Error(errors[0]);
+		if (!(await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${schemeIri}> a <${SKOS.ConceptScheme}> }`))) {
+			throw new Error(`Concept scheme ${schemeIri} not found`);
+		}
+		// Built before the template: the cross-graph guard's lexer cannot follow braces in a nested template.
+		const del = 'DELETE WHERE { ' + inGraph(`<${schemeIri}> rdfs:comment ?old .`, vocab) + ' }';
+		const filled = descriptions.filter((v) => v.text.trim()).map((v) => `<${schemeIri}> rdfs:comment ${this.langLiteral(v)} .`);
+		const insert = filled.length ? 'INSERT DATA { ' + inGraph(filled.join(' '), vocab) + ' }' : '';
+		await this.executeUpdate(`${PREFIXES} ${del} ; ${insert}`);
 	}
 
 	async fetchConceptSchemes(coreBaseIri: string): Promise<ConceptScheme[]> {
 		const vocab = this.vocabGraph(coreBaseIri);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT DISTINCT ?s ?label ?desc ?purpose ?decisions ?outOfScope ?stakeholders ?dctTitle ?creator ?publisher ?rights ?modified ${fromClause(vocab)} WHERE {
+			SELECT ?s ?p ?o ?lang ${fromClause(vocab)} WHERE {
 				?s a <${SKOS.ConceptScheme}> .
-				OPTIONAL { ?s rdfs:label ?label }
-				OPTIONAL { ?s rdfs:comment ?desc }
-				OPTIONAL { ?s <${SCHEME_PURPOSE_PREDICATE_IRI}> ?purpose }
-				OPTIONAL { ?s <${SCHEME_DECISIONS_PREDICATE_IRI}> ?decisions }
-				OPTIONAL { ?s <${SCHEME_OUT_OF_SCOPE_PREDICATE_IRI}> ?outOfScope }
-				OPTIONAL { ?s <${SCHEME_STAKEHOLDERS_PREDICATE_IRI}> ?stakeholders }
-				OPTIONAL { ?s <${DCT.title}> ?dctTitle }
-				OPTIONAL { ?s <${DCT.creator}> ?creator }
-				OPTIONAL { ?s <${DCT.publisher}> ?publisher }
-				OPTIONAL { ?s <${DCT.rights}> ?rights }
-				OPTIONAL { ?s <${DCT.modified}> ?modified }
-			} ORDER BY ?label
-		`);
-		return results.results.bindings.map((b) => ({
-			iri: b.s.value,
-			name: b.label?.value ?? '',
-			description: b.desc?.value ?? '',
-			scope: {
-				purpose: b.purpose?.value ?? '',
-				decisionsSupported: b.decisions?.value ?? '',
-				outOfScope: b.outOfScope?.value ?? '',
-				stakeholders: b.stakeholders?.value ?? ''
-			},
-			metadata: {
-				title: b.dctTitle?.value ?? '',
-				creator: b.creator?.value ?? '',
-				publisher: b.publisher?.value ?? '',
-				rights: b.rights?.value ?? '',
-				modified: b.modified?.value ?? ''
+				?s ?p ?o .
+				FILTER(?p != rdf:type)
+				BIND(LANG(?o) AS ?lang)
 			}
-		}));
+		`);
+		const byIri = new Map<string, ConceptScheme>();
+		const rdfsLabelFallback = new Map<string, LangText[]>();
+		for (const b of results.results.bindings) {
+			let s = byIri.get(b.s.value);
+			if (!s) {
+				s = {
+					iri: b.s.value,
+					name: [],
+					description: [],
+					scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' },
+					metadata: { title: '', creator: '', publisher: '', rights: '', modified: '' }
+				};
+				byIri.set(s.iri, s);
+			}
+			const value = b.o.value;
+			const lang = b.lang?.value ?? '';
+			switch (b.p.value) {
+				case SKOS.prefLabel: s.name.push({ text: value, lang }); break;
+				case 'http://www.w3.org/2000/01/rdf-schema#label': {
+					const fallback = rdfsLabelFallback.get(s.iri) ?? [];
+					fallback.push({ text: value, lang });
+					rdfsLabelFallback.set(s.iri, fallback);
+					break;
+				}
+				case 'http://www.w3.org/2000/01/rdf-schema#comment': s.description.push({ text: value, lang }); break;
+				case SCHEME_PURPOSE_PREDICATE_IRI: s.scope.purpose = value; break;
+				case SCHEME_DECISIONS_PREDICATE_IRI: s.scope.decisionsSupported = value; break;
+				case SCHEME_OUT_OF_SCOPE_PREDICATE_IRI: s.scope.outOfScope = value; break;
+				case SCHEME_STAKEHOLDERS_PREDICATE_IRI: s.scope.stakeholders = value; break;
+				case DCT.title: s.metadata!.title = value; break;
+				case DCT.creator: s.metadata!.creator = value; break;
+				case DCT.publisher: s.metadata!.publisher = value; break;
+				case DCT.rights: s.metadata!.rights = value; break;
+				case DCT.modified: s.metadata!.modified = value; break;
+			}
+		}
+		for (const s of byIri.values()) {
+			if (s.name.length === 0) s.name = rdfsLabelFallback.get(s.iri) ?? [];
+		}
+		const sortKey = (s: ConceptScheme) => schemeDisplayName(s).toLowerCase();
+		return [...byIri.values()].sort((a, b) => {
+			const ka = sortKey(a);
+			const kb = sortKey(b);
+			if (ka !== kb) return ka < kb ? -1 : 1;
+			return a.iri < b.iri ? -1 : a.iri > b.iri ? 1 : 0;
+		});
 	}
 
 	/** Replaces the scheme's `dct:` description. `modified` is stamped here and a value passed in is ignored;
@@ -6886,18 +6946,24 @@ export class SparqlConnector {
 				const a = classifyAgent(value);
 				return a ? (a.kind === 'iri' ? (this.assertSafeSparqlIri(a.value, 'agent IRI'), `<${a.value}>`) : lit(a.value)) : '';
 			};
+			const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+			const COMMENT = 'http://www.w3.org/2000/01/rdf-schema#comment';
 			const fields: [string, string][] = [
-				['http://www.w3.org/2000/01/rdf-schema#label', s.name.trim() ? lit(s.name) : ''],
-				['http://www.w3.org/2000/01/rdf-schema#comment', s.description.trim() ? lit(s.description) : ''],
 				[DCT.title, s.title.trim() ? lit(s.title) : ''],
 				[DCT.creator, agent(s.creator)],
 				[DCT.publisher, agent(s.publisher)],
 				[DCT.rights, s.rights.trim() ? lit(s.rights) : '']
 			];
 			if (w.mode === 'update') {
+				if (s.name.some((v) => v.text.trim())) ops.push('DELETE WHERE { ' + inGraph(`<${w.iri}> <${LABEL}> ?old .`, vocab) + ' }');
+				if (s.description.some((v) => v.text.trim())) ops.push('DELETE WHERE { ' + inGraph(`<${w.iri}> <${COMMENT}> ?old .`, vocab) + ' }');
 				for (const [p] of fields.filter(([, v]) => v)) ops.push('DELETE WHERE { ' + inGraph(`<${w.iri}> <${p}> ?old .`, vocab) + ' }');
 			}
-			const filled = fields.filter(([, v]) => v).map(([p, v]) => `<${w.iri}> <${p}> ${v} .`);
+			const filled = [
+				...s.name.filter((v) => v.text.trim()).map((v) => `<${w.iri}> <${LABEL}> ${this.langLiteral(v)} .`),
+				...s.description.filter((v) => v.text.trim()).map((v) => `<${w.iri}> <${COMMENT}> ${this.langLiteral(v)} .`),
+				...fields.filter(([, v]) => v).map(([p, v]) => `<${w.iri}> <${p}> ${v} .`)
+			];
 			if (w.mode === 'insert') filled.unshift(`<${w.iri}> a <${SKOS.ConceptScheme}> .`);
 			if (filled.length) ops.push('INSERT DATA { ' + inGraph(filled.join(' '), vocab) + ' }');
 			touched.add(w.iri);

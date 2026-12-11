@@ -5,9 +5,12 @@
 	import Modal from './Modal.svelte';
 	import { DEFAULT_NAMESPACE_BASE_IRI } from '#lib/config.js';
 	import { buildImportPlan, parseSkosTurtle, ImportRefused, type ImportPlan, type PlanEntry } from '#lib/services/skos-import.js';
-	import { parseSkosCsv, readCsvHeaders } from '#lib/services/skos-import-csv.js';
-	import { commonImportBase, retargetImport, retargetProblem, type RetargetOptions } from '#lib/services/skos-import-retarget.js';
+	import { applyDefaultLanguage, parseCsv, parseSkosCsv, readCsvHeaders } from '#lib/services/skos-import-csv.js';
+	import { commonImportBase, retargetImport, retargetProblem, type RetargetOptions, type SchemeTarget } from '#lib/services/skos-import-retarget.js';
+	import { isHierarchyCsvHeader, parseHierarchyCsv } from '#lib/services/skos-import-hierarchy-csv.js';
+	import { readXlsxRows } from '#lib/services/skos-import-xlsx.js';
 	import { conceptSchemeIri } from '#lib/utils/iri.js';
+	import { COMMON_LANG_TAGS, conceptTitle, isValidLangTag, schemeDisplayName } from '#lib/services/skos-concept.js';
 	import { importChangeSummary, selectImportWrites, type EntryDecision, type ImportWrites } from '#lib/services/skos-import-apply.js';
 	import type { SkosVocabulary } from '#lib/services/skos-export.js';
 	import type { GateFinding } from '#lib/services/gates/types.js';
@@ -32,9 +35,15 @@
 	let step = $state<1 | 2 | 3>(1);
 	let fileName = $state('');
 	let text = $state('');
-	let format = $state<'turtle' | 'csv'>('turtle');
+	let format = $state<'turtle' | 'csv' | 'hierarchy'>('turtle');
+	/** The hierarchical format's rows (header included), from a `.csv` or STORY-627's `.xlsx` reader. */
+	let hierarchyRows = $state<string[][]>([]);
+	let headers = $state<string[]>([]);
 	let unknownColumns = $state<string[]>([]);
 	let columnMap = $state<Record<string, string>>({});
+	/** Dialog-level "Import language" default (STORY-624): fills in `@lang` on every column that does not
+	 *  already carry one of its own; CSV only, Turtle carries its own language tags. */
+	let importLanguage = $state('');
 	let error = $state<string | null>(null);
 	let plan = $state<ImportPlan | null>(null);
 	let entryDecisions = $state<Record<string, EntryDecision>>({});
@@ -65,16 +74,39 @@
 		plan = null;
 		if (!file) return;
 		fileName = file.name;
-		format = /\.csv$/i.test(file.name) ? 'csv' : 'turtle';
+		columnMap = {};
+		importLanguage = '';
+		newSchemeName = '';
+		schemeChoice = '';
+		headers = [];
+		unknownColumns = [];
+		hierarchyRows = [];
+		text = '';
 		try {
-			text = await readText(file);
-			columnMap = {};
-			unknownColumns = format === 'csv' ? readCsvHeaders(text).unknown : [];
+			if (/\.xlsx$/i.test(file.name)) {
+				format = 'hierarchy';
+				hierarchyRows = await readXlsxRows(file);
+			} else {
+				text = await readText(file);
+				if (/\.csv$/i.test(file.name)) {
+					const h = readCsvHeaders(text);
+					if (isHierarchyCsvHeader(h.headers)) {
+						format = 'hierarchy';
+						hierarchyRows = parseCsv(text);
+					} else {
+						format = 'csv';
+						headers = h.headers;
+						unknownColumns = h.unknown;
+					}
+				} else {
+					format = 'turtle';
+				}
+			}
 			rewriteIris = false;
 			fromBase = format === 'turtle' ? detectBase(text) : '';
 			toBase = `${coreBaseIri}#`;
-		} catch {
-			error = 'The file could not be read.';
+		} catch (e) {
+			error = e instanceof ImportRefused || e instanceof Error ? e.message : 'The file could not be read.';
 		}
 	}
 
@@ -98,20 +130,50 @@
 		return options;
 	}
 
+	/** An invalid dialog-level or per-column language tag, in the user's words, or null. */
+	function languageTagProblem(): string | null {
+		if (format !== 'csv' && format !== 'hierarchy') return null;
+		if (importLanguage.trim() && !isValidLangTag(importLanguage.trim())) return `Invalid language tag "${importLanguage.trim()}"`;
+		for (const header of unknownColumns) {
+			const mapped = columnMap[header] ?? '';
+			const at = mapped.indexOf('@');
+			const lang = at >= 0 ? mapped.slice(at + 1).trim() : '';
+			if (lang && !isValidLangTag(lang)) return `Invalid language tag "${lang}" for column "${header}"`;
+		}
+		return null;
+	}
+
 	function preview() {
 		error = null;
 		try {
-			const options = retargetOptions();
-			const problem = retargetProblem(options);
-			if (problem) {
-				error = problem;
+			const langProblem = languageTagProblem();
+			if (langProblem) {
+				error = langProblem;
 				return;
 			}
-			const read =
-				format === 'csv'
-					? parseSkosCsv(text, { coreBaseIri, existing: existing.concepts, columnMap })
-					: parseSkosTurtle(text);
-			const parsed = retargetImport(read, options);
+			let parsed;
+			if (format === 'hierarchy') {
+				const name = newSchemeName.trim();
+				const target: SchemeTarget = { kind: 'new', name: newSchemeName, iri: name ? conceptSchemeIri(name, coreBaseIri) : '' };
+				const problem = retargetProblem({ scheme: target });
+				if (problem) {
+					error = problem;
+					return;
+				}
+				parsed = parseHierarchyCsv(hierarchyRows, { coreBaseIri, taxonomyName: name, language: importLanguage.trim() || undefined });
+			} else {
+				const options = retargetOptions();
+				const problem = retargetProblem(options);
+				if (problem) {
+					error = problem;
+					return;
+				}
+				const read =
+					format === 'csv'
+						? parseSkosCsv(text, { coreBaseIri, existing: existing.concepts, columnMap: applyDefaultLanguage(headers, columnMap, importLanguage) })
+						: parseSkosTurtle(text);
+				parsed = retargetImport(read, options);
+			}
 			plan = buildImportPlan(parsed, existing);
 			entryDecisions = {};
 			sameAs = {};
@@ -124,9 +186,12 @@
 
 	const localName = (iri: string) => iri.split(/[#/]/).pop() ?? iri;
 	const titleOf = (e: PlanEntry) => {
-		if (e.kind === 'scheme') return e.imported.name || localName(e.iri);
+		if (e.kind === 'scheme') return e.imported.name[0]?.text || localName(e.iri);
+		if (e.kind === 'concept') return e.imported.prefLabels.length ? conceptTitle(e.imported) : localName(e.iri);
 		return e.imported.prefLabels[0]?.text || localName(e.iri);
 	};
+	/** Whether a file has been read (CSV/Turtle text, or the hierarchical format's rows from `.xlsx`). */
+	const loaded = $derived(text !== '' || hierarchyRows.length > 0);
 	const existingTitle = (iri: string) => existing.concepts.find((c) => c.iri === iri)?.prefLabels[0]?.text ?? localName(iri);
 
 	const byStatus = (status: PlanEntry['status']) => (plan?.entries ?? []).filter((e) => e.status === status);
@@ -160,7 +225,11 @@
 		toBase = '';
 		schemeChoice = '';
 		newSchemeName = '';
+		headers = [];
 		unknownColumns = [];
+		hierarchyRows = [];
+		columnMap = {};
+		importLanguage = '';
 		error = null;
 		result = null;
 		onClose();
@@ -172,30 +241,63 @@
 		<div class="step">
 			<label>
 				Vocabulary file
-				<input type="file" accept=".ttl,.turtle,.csv,text/turtle,text/csv,text/plain" onchange={(e) => pick(e.currentTarget.files?.[0])} />
+				<input
+					type="file"
+					accept=".ttl,.turtle,.csv,.xlsx,text/turtle,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+					onchange={(e) => pick(e.currentTarget.files?.[0])}
+				/>
 			</label>
-			<p class="hint">SKOS Turtle or a spreadsheet saved as CSV. The file is read in your browser; nothing is changed until you choose Apply.</p>
-			{#if fileName}<p>{fileName} ({format === 'csv' ? 'CSV' : 'Turtle'})</p>{/if}
+			<p class="hint">SKOS Turtle, a spreadsheet saved as CSV, or a Group/Term/Definition .xlsx spreadsheet. The file is read in your browser; nothing is changed until you choose Apply.</p>
+			{#if fileName}<p>{fileName} ({format === 'csv' ? 'CSV' : format === 'hierarchy' ? 'Hierarchical (Group/Term)' : 'Turtle'})</p>{/if}
 			{#if unknownColumns.length}
 				<fieldset>
 					<legend>Columns the import does not know</legend>
 					{#each unknownColumns as header (header)}
+						{@const mapped = columnMap[header] ?? ''}
+						{@const at = mapped.indexOf('@')}
+						{@const mappedField = at >= 0 ? mapped.slice(0, at) : mapped}
+						{@const mappedLang = at >= 0 ? mapped.slice(at + 1) : ''}
 						<label class="inline">
 							{header}
-							<select aria-label="Column {header}" value={columnMap[header] ?? ''} onchange={(e) => (columnMap[header] = e.currentTarget.value)}>
+							<select
+								aria-label="Column {header}"
+								value={mappedField}
+								onchange={(e) => (columnMap[header] = mappedLang.trim() ? `${e.currentTarget.value}@${mappedLang.trim()}` : e.currentTarget.value)}
+							>
 								<option value="">(choose)</option>
 								{#each COLUMN_CHOICES as choice (choice)}<option value={choice}>{choice}</option>{/each}
-								<option value="prefLabel@de">prefLabel@de</option>
-								<option value="prefLabel@en">prefLabel@en</option>
 							</select>
+							<input
+								type="text"
+								aria-label="Language for column {header}"
+								placeholder="lang (optional)"
+								list="lang-tags"
+								value={mappedLang}
+								oninput={(e) => (columnMap[header] = e.currentTarget.value.trim() ? `${mappedField}@${e.currentTarget.value.trim()}` : mappedField)}
+							/>
 						</label>
 					{/each}
 				</fieldset>
 			{/if}
-			{#if text}
+			{#if (format === 'csv' || format === 'hierarchy') && loaded}
+				<label>
+					Import language
+					<input type="text" aria-label="Import language" list="lang-tags" placeholder="e.g. de (optional)" bind:value={importLanguage} />
+				</label>
+			{/if}
+			<datalist id="lang-tags">
+				{#each COMMON_LANG_TAGS as tag (tag)}<option value={tag}></option>{/each}
+			</datalist>
+			{#if loaded}
 				<fieldset class="landing">
 					<legend>Where it lands</legend>
-					<p class="hint">Always the vocabulary graph of this repository. You can also choose the IRIs and the scheme.</p>
+					<p class="hint">
+						{#if format === 'hierarchy'}
+							Always the vocabulary graph of this repository. Every row becomes a concept in one new scheme, named below.
+						{:else}
+							Always the vocabulary graph of this repository. You can also choose the IRIs and the scheme.
+						{/if}
+					</p>
 					{#if format === 'turtle'}
 						<label class="inline">
 							<input type="checkbox" bind:checked={rewriteIris} />
@@ -212,26 +314,33 @@
 							</label>
 						{/if}
 					{/if}
-					<label>
-						Scheme for every concept
-						<select bind:value={schemeChoice}>
-							<option value="">As in the file</option>
-							{#each existing.schemes as sch (sch.iri)}<option value={sch.iri}>{sch.name || localName(sch.iri)}</option>{/each}
-							<option value={NEW_SCHEME}>A new scheme…</option>
-						</select>
-					</label>
-					{#if schemeChoice === NEW_SCHEME}
+					{#if format === 'hierarchy'}
 						<label>
 							New scheme name
-							<input type="text" bind:value={newSchemeName} placeholder="e.g. Asset classification" />
+							<input type="text" bind:value={newSchemeName} placeholder="e.g. IKT Taxonomie" />
 						</label>
+					{:else}
+						<label>
+							Scheme for every concept
+							<select bind:value={schemeChoice}>
+								<option value="">As in the file</option>
+								{#each existing.schemes as sch (sch.iri)}<option value={sch.iri}>{schemeDisplayName(sch)}</option>{/each}
+								<option value={NEW_SCHEME}>A new scheme…</option>
+							</select>
+						</label>
+						{#if schemeChoice === NEW_SCHEME}
+							<label>
+								New scheme name
+								<input type="text" bind:value={newSchemeName} placeholder="e.g. Asset classification" />
+							</label>
+						{/if}
 					{/if}
 				</fieldset>
 			{/if}
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<div class="actions">
 				<button type="button" onclick={close}>Cancel</button>
-				<button type="button" onclick={preview} disabled={!text}>Preview import</button>
+				<button type="button" onclick={preview} disabled={!loaded}>Preview import</button>
 			</div>
 		</div>
 	{:else if step === 2 && plan}
@@ -340,6 +449,38 @@
 		gap: 0.4rem;
 	}
 
+	input[type='text'] {
+		font-family: inherit;
+		font-size: 0.9rem;
+		color: var(--color-text);
+		background: var(--color-bg);
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		padding: 0.4rem 0.6rem;
+	}
+
+	input[type='file'] {
+		font-size: 0.85rem;
+		color: var(--color-text);
+	}
+
+	input[type='file']::file-selector-button {
+		font-family: inherit;
+		font-size: 0.85rem;
+		color: var(--color-accent);
+		background: transparent;
+		border: 1px solid var(--color-accent);
+		border-radius: 6px;
+		padding: 0.3rem 0.7rem;
+		margin-right: 0.6rem;
+		cursor: pointer;
+	}
+
+	input[type='file']::file-selector-button:hover {
+		background: var(--color-accent);
+		color: var(--color-bg);
+	}
+
 	.hint {
 		font-size: 0.8rem;
 		color: var(--color-text-muted);
@@ -360,10 +501,25 @@
 		display: flex;
 		gap: 0.25rem;
 		flex-wrap: wrap;
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.tabs button {
+		padding: 0.4rem 0.8rem;
+		border: none;
+		border-bottom: 2px solid transparent;
+		background: transparent;
+		color: var(--color-text-muted);
+		font-size: 0.85rem;
+	}
+
+	.tabs button:hover:not([aria-selected='true']) {
+		color: var(--color-text);
 	}
 
 	.tabs button[aria-selected='true'] {
 		font-weight: 600;
+		color: var(--color-accent);
 		border-bottom: 2px solid var(--color-accent);
 	}
 

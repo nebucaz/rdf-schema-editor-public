@@ -20,8 +20,8 @@ export class ImportRefused extends Error {}
 
 export interface ImportedScheme {
 	iri: string;
-	name: string;
-	description: string;
+	name: LangText[];
+	description: LangText[];
 	title: string;
 	creator: string;
 	publisher: string;
@@ -31,6 +31,10 @@ export interface ImportedScheme {
 export interface ImportedConcept {
 	iri: string;
 	prefLabels: LangText[];
+	/** `rse:disambiguation` (schemes-lang follow-up to STORY-628): a reader that only has one name per
+	 *  concept, such as the hierarchical importer, splits a trailing "Label (Qualifier)" into this instead
+	 *  of writing the parentheses into `prefLabels`, which `validateConceptDraft` refuses. '' when none. */
+	disambiguation: string;
 	altLabels: LangText[];
 	hiddenLabels: LangText[];
 	/** One text per language (`skos:definition`); a later triple in the same language replaces the earlier one. */
@@ -67,6 +71,10 @@ export interface ParsedImport {
 	skipped: SkippedGroup[];
 	errors: ImportIssue[];
 	info: ImportIssue[];
+	/** In-file near-duplicates a reader found among its own concepts (schemes-lang STORY-626: the hierarchical
+	 *  importer's own names, not the loaded vocabulary); merged into the plan's `similar` alongside the
+	 *  new-vs-existing-vocabulary matches `buildImportPlan` finds itself. Turtle/flat CSV never set this. */
+	similar?: SimilarEntry[];
 }
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -87,10 +95,10 @@ const IGNORED = new Map<string, string>([
 ]);
 
 const emptyConcept = (iri: string): ImportedConcept => ({
-	iri, prefLabels: [], altLabels: [], hiddenLabels: [], definitions: [], scopeNotes: [], notation: [], example: [], editorialNote: [],
+	iri, prefLabels: [], disambiguation: '', altLabels: [], hiddenLabels: [], definitions: [], scopeNotes: [], notation: [], example: [], editorialNote: [],
 	schemeIri: '', topConcept: false, broader: [], related: [], mappings: []
 });
-const emptyScheme = (iri: string): ImportedScheme => ({ iri, name: '', description: '', title: '', creator: '', publisher: '', rights: '' });
+const emptyScheme = (iri: string): ImportedScheme => ({ iri, name: [], description: [], title: '', creator: '', publisher: '', rights: '' });
 /** Adds `value`, or replaces the entry of the same language (case-insensitive). */
 const setByLang = (list: LangText[], value: LangText) => {
 	const i = list.findIndex((v) => v.lang.toLowerCase() === value.lang.toLowerCase());
@@ -152,7 +160,8 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 	const concepts = new Map<string, ImportedConcept>();
 	const schemes = new Map<string, ImportedScheme>();
 	const hasTop: [string, string][] = [];
-	const rdfsNamed = new Set<string>();
+	/** Scheme IRI -> languages its name was set in via `rdfs:label`, which wins over `skos:prefLabel` of the same language. */
+	const rdfsNamedLangs = new Map<string, Set<string>>();
 	const stated = { broader: new Set<string>(), narrower: new Set<string>(), related: new Set<string>() };
 	const conceptOf = (iri: string) => concepts.get(iri) ?? concepts.set(iri, emptyConcept(iri)).get(iri)!;
 	const schemeOf = (iri: string) => schemes.get(iri) ?? schemes.set(iri, emptyScheme(iri)).get(iri)!;
@@ -186,13 +195,17 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 		if (p.startsWith(SKOS_NS) && !KNOWN_SKOS.has(p)) { skip(p, 'Unknown SKOS term'); continue; }
 		if (kind === 'scheme') {
 			const scheme = schemeOf(s);
-			if (p === `${RDFS}label`) { scheme.name = q.object.value; rdfsNamed.add(s); }
-			else if (p === SKOS.prefLabel) {
-				// SKOS files name a scheme with skos:prefLabel; rdfs:label (what the app writes) wins when both are present.
-				const lang = (q.object as { language?: string }).language ?? '';
-				if (!rdfsNamed.has(s) && (!scheme.name || lang === 'en')) scheme.name = q.object.value;
+			if (p === `${RDFS}label`) {
+				const l = lang(q);
+				setByLang(scheme.name, l);
+				(rdfsNamedLangs.get(s) ?? rdfsNamedLangs.set(s, new Set()).get(s)!).add(l.lang.toLowerCase());
 			}
-			else if (p === `${RDFS}comment`) scheme.description = q.object.value;
+			else if (p === SKOS.prefLabel) {
+				// SKOS files name a scheme with skos:prefLabel; rdfs:label (what the app writes) wins per language when both are present.
+				const l = lang(q);
+				if (!rdfsNamedLangs.get(s)?.has(l.lang.toLowerCase())) setByLang(scheme.name, l);
+			}
+			else if (p === `${RDFS}comment`) setByLang(scheme.description, lang(q));
 			else if (p === `${DCT}title`) scheme.title = q.object.value;
 			else if (p === `${DCT}creator`) scheme.creator = q.object.value;
 			else if (p === `${DCT}publisher`) scheme.publisher = q.object.value;
@@ -388,8 +401,12 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 		const diff = (property: string, imported: string, before: string) => {
 			if (imported.trim() && imported.trim() !== before.trim()) changes.push({ property, before, after: imported });
 		};
-		diff('name', s.name, ex.name);
-		diff('description', s.description, ex.description);
+		// One change per language, named `name` (no language) or `name@de`, mirroring `compareConcept`'s `perLanguage`.
+		const diffPerLanguage = (property: string, imported: LangText[], existing: LangText[]) => {
+			for (const v of imported) if (v.text.trim()) diff(v.lang ? `${property}@${v.lang}` : property, v.text, textIn(existing, v.lang));
+		};
+		diffPerLanguage('name', s.name, ex.name);
+		diffPerLanguage('description', s.description, ex.description);
 		diff('title', s.title, ex.metadata?.title ?? '');
 		diff('creator', s.creator, ex.metadata?.creator ?? '');
 		diff('publisher', s.publisher, ex.metadata?.publisher ?? '');
@@ -397,7 +414,7 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 		entries.push({ kind: 'scheme', iri: s.iri, status: status(changes), changes, imported: s });
 	}
 
-	const similar: SimilarEntry[] = [];
+	const similar: SimilarEntry[] = [...(parsed.similar ?? [])];
 	for (const c of parsed.concepts) {
 		const ex = existingConcepts.get(c.iri);
 		let entry: PlanEntry;

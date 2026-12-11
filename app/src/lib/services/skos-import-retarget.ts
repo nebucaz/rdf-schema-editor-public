@@ -12,7 +12,11 @@
 import { isSafeSparqlIri } from '#lib/utils/sparql-safe.js';
 import type { ImportedScheme, ParsedImport } from './skos-import';
 
-export type SchemeTarget = { kind: 'existing'; iri: string } | { kind: 'new'; iri: string; name: string };
+export type SchemeTarget =
+	| { kind: 'existing'; iri: string }
+	/** `name` is a plain string — the import dialog types a taxonomy name in one language, not a multi-tab
+	 *  editor — and `lang` (default untagged) tags it when converted to the new scheme's `LangText[]` name. */
+	| { kind: 'new'; iri: string; name: string; lang?: string };
 
 export interface RetargetOptions {
 	fromBase?: string;
@@ -59,7 +63,15 @@ export function retargetImport(parsed: ParsedImport, options: RetargetOptions): 
 
 	const schemes: ImportedScheme[] = target
 		? target.kind === 'new'
-			? [{ iri: target.iri, name: target.name.trim(), description: '', title: '', creator: '', publisher: '', rights: '' }]
+			? [{
+					iri: target.iri,
+					name: target.name.trim() ? [{ text: target.name.trim(), lang: target.lang ?? '' }] : [],
+					description: [],
+					title: '',
+					creator: '',
+					publisher: '',
+					rights: ''
+				}]
 			: []
 		: parsed.schemes.map((s) => ({ ...s, iri: rewrite(s.iri) }));
 	const info = [...parsed.info];

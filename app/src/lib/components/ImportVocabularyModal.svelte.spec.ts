@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import ImportVocabularyModal from './ImportVocabularyModal.svelte';
 import { FIXTURE_BASE, fixtureVocabulary } from '#lib/services/skos-fixture.js';
@@ -110,10 +111,187 @@ describe('ImportVocabularyModal (STORY-418)', () => {
 		setup({ existing: { schemes: [], concepts: [], collections: [] } });
 		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'Begriff,Erklaerung\r\nTerm,Meaning\r\n')] } });
 		expect(await screen.findByLabelText('Column Begriff')).toBeTruthy();
-		await fireEvent.change(screen.getByLabelText('Column Begriff'), { target: { value: 'prefLabel@de' } });
+		await fireEvent.change(screen.getByLabelText('Column Begriff'), { target: { value: 'prefLabel' } });
+		await fireEvent.change(screen.getByLabelText('Language for column Begriff'), { target: { value: 'de' } });
 		await fireEvent.change(screen.getByLabelText('Column Erklaerung'), { target: { value: 'definition' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
 		expect(await screen.findByRole('tab', { name: 'New (1)' })).toBeTruthy();
+	});
+});
+
+describe('Import language controls (STORY-624)', () => {
+	it('offers an Import language field for a CSV file but not for Turtle', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel\r\nFoo\r\n')] } });
+		expect(await screen.findByLabelText('Import language')).toBeTruthy();
+		await choose('terms.ttl', TTL);
+		expect(screen.queryByLabelText('Import language')).toBeNull();
+	});
+
+	it('leaving the import language blank preserves today\'s exact behaviour (untagged columns import untagged)', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel,definition\r\nFoo,Desc\r\n')] } });
+		await screen.findByText('Where it lands');
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.concepts[0].draft.prefLabels).toEqual([{ text: 'Foo', lang: '' }]);
+		expect(w.concepts[0].draft.definitions).toEqual([{ text: 'Desc', lang: '' }]);
+	});
+
+	it('tags every column lacking its own @lang with the dialog-level default, leaving an explicitly-tagged column alone', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel,definition@en\r\nFoo,Desc\r\n')] } });
+		await fireEvent.input(await screen.findByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.concepts[0].draft.prefLabels).toEqual([{ text: 'Foo', lang: 'de' }]);
+		expect(w.concepts[0].draft.definitions).toEqual([{ text: 'Desc', lang: 'en' }]);
+	});
+
+	it('maps an unknown column to any field plus a freely-typed language tag', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'Begriff,Notiz\r\nFoo,Une note\r\n')] } });
+		await fireEvent.change(await screen.findByLabelText('Column Begriff'), { target: { value: 'prefLabel' } });
+		await fireEvent.change(await screen.findByLabelText('Column Notiz'), { target: { value: 'definition' } });
+		await fireEvent.input(screen.getByLabelText('Language for column Notiz'), { target: { value: 'fr' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.concepts[0].draft.definitions).toEqual([{ text: 'Une note', lang: 'fr' }]);
+	});
+
+	it('rejects an invalid dialog-level language tag before Preview import can proceed', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel\r\nFoo\r\n')] } });
+		await fireEvent.input(await screen.findByLabelText('Import language'), { target: { value: '!!not-valid' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent(/Invalid language tag/);
+		expect(onApply).not.toHaveBeenCalled();
+	});
+
+	it('rejects an invalid per-column language tag before Preview import can proceed', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'Begriff\r\nFoo\r\n')] } });
+		await fireEvent.change(await screen.findByLabelText('Column Begriff'), { target: { value: 'prefLabel' } });
+		await fireEvent.input(screen.getByLabelText('Language for column Begriff'), { target: { value: '!!bad' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent(/Invalid language tag/);
+		expect(onApply).not.toHaveBeenCalled();
+	});
+});
+
+const HIERARCHY_EXAMPLE_PATH = path.resolve(process.cwd(), '../examples/Taxonomy_Examplte.xlsx');
+
+describe('Hierarchical import dialog UI (STORY-628)', () => {
+	const xlsxFile = (name: string) =>
+		new File([readFileSync(HIERARCHY_EXAMPLE_PATH)], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+	const pickXlsx = async () => {
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [xlsxFile('Taxonomy_Examplte.xlsx')] } });
+		await screen.findByText(/Hierarchical \(Group\/Term\)/);
+		await screen.findByLabelText('New scheme name');
+	};
+	const GROUP_TERM_CSV = 'Group,Term,Definition\r\nIKT,,IKT Beschreibt\r\n,Betriebsnahe Software,gruppiert laufzeitbezogene Softwareobjekte\r\n';
+
+	it('detects the real .xlsx example as the hierarchical format and always requires a taxonomy name', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		expect(screen.getByLabelText('New scheme name')).toBeTruthy();
+		expect(screen.queryByLabelText('Scheme for every concept')).toBeNull();
+	});
+
+	it('explains the hierarchical format creates one new scheme, instead of the generic choose-a-scheme hint', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		expect(screen.getByText(/Every row becomes a concept in one new scheme/)).toBeTruthy();
+		expect(screen.queryByText(/You can also choose the IRIs and the scheme/)).toBeNull();
+	});
+
+	it('auto-detects an equivalent Group/Term/Definition CSV as the hierarchical format', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('taxonomy.csv', GROUP_TERM_CSV)] } });
+		expect(await screen.findByText(/Hierarchical \(Group\/Term\)/)).toBeTruthy();
+		expect(await screen.findByLabelText('New scheme name')).toBeTruthy();
+	});
+
+	it('blocks Preview import with the shared "new scheme" message when the taxonomy name is blank', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Give the new scheme a name');
+	});
+
+	it('shows all 10 concepts as New alongside the one new scheme', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('tab', { name: 'New (11)' })).toBeTruthy();
+	});
+
+	it('tags every concept and the new scheme with the chosen import language', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.schemes[0].scheme.name).toEqual([{ text: 'IKT Taxonomie', lang: 'de' }]);
+		const ikt = w.concepts.find((c: { iri: string }) => c.iri.endsWith('#Ikt'));
+		expect(ikt?.draft.prefLabels).toEqual([{ text: 'IKT', lang: 'de' }]);
+	});
+
+	it('shows the "Hypervisor (ESX)" disambiguation split as an info note in Preview, before Apply', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByText(/is imported as "Hypervisor" with disambiguation "ESX"/)).toBeTruthy();
+	});
+
+	it('applies the import writing one scheme and all 10 concepts, with the parenthesised name split into a label and disambiguation', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.schemes).toHaveLength(1);
+		expect(w.concepts).toHaveLength(10);
+		expect(w.rejected).toHaveLength(0);
+		const hypervisor = w.concepts.find((c: { draft: { disambiguation: string } }) => c.draft.disambiguation === 'ESX');
+		expect(hypervisor?.draft.prefLabels).toEqual([{ text: 'Hypervisor', lang: '' }]);
+	});
+
+	it('surfaces a STORY-626 validation issue (missing definition) in the Preview step before anything is written', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		const csv = 'Group,Term,Definition\r\nIKT,,\r\n,Betriebsnahe Software,gruppiert laufzeitbezogene Softwareobjekte\r\n';
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('taxonomy.csv', csv)] } });
+		await screen.findByText(/Hierarchical \(Group\/Term\)/);
+		await fireEvent.input(await screen.findByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByText(/has no definition/)).toBeTruthy();
+	});
+
+	it('resets taxonomy-name/language state cleanly when switching from the hierarchical format to Turtle', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL)] } });
+		await screen.findByText('Where it lands');
+		expect(screen.queryByLabelText('New scheme name')).toBeNull();
+		expect(screen.queryByLabelText('Import language')).toBeNull();
+		await fireEvent.change(screen.getByLabelText('Scheme for every concept'), { target: { value: '__new__' } });
+		expect((screen.getByLabelText('New scheme name') as HTMLInputElement).value).toBe('');
 	});
 });
 

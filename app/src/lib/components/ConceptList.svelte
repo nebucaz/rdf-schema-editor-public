@@ -34,7 +34,7 @@
 				<span class="title" class:muted={concept.status === 'deprecated' || concept.status === 'retired'}>{conceptTitle(concept)}</span>
 				<span class="meta">
 					<span class="status status-{concept.status}">{concept.status}</span>
-					<span class="scheme">{concept.schemeIri ? (schemeName.get(concept.schemeIri) ?? schemeDisplayName({ iri: concept.schemeIri, name: '' })) : 'No scheme'}</span>
+					<span class="scheme">{concept.schemeIri ? (schemeName.get(concept.schemeIri) ?? schemeDisplayName({ iri: concept.schemeIri, name: [] })) : 'No scheme'}</span>
 					{#if findingCount.get(concept.iri)}
 						{@const n = findingCount.get(concept.iri)}
 						<span class="findings" aria-label="{n} finding{n === 1 ? '' : 's'}">{n}</span>

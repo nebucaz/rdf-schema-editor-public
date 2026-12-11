@@ -99,7 +99,7 @@ describe('ConceptReview graph drawing', () => {
 describe('ConceptReview flat concept', () => {
 	it('draws a concept without relations hanging off its scheme, linking to the scheme page', () => {
 		const flat = concept('Draft', { schemeIri: 'urn:s:life' });
-		const schemes = [{ iri: 'urn:s:life', name: 'Lifecycle', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
+		const schemes = [{ iri: 'urn:s:life', name: [{ text: 'Lifecycle', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
 		render(ConceptReview, { props: { concept: flat, concepts: [flat], schemeName: 'Lifecycle', schemes, schemeUrl: (iri: string) => `/review/scheme?scheme=${iri}` } });
 		expect(screen.getByRole('link', { name: 'Select Lifecycle (scheme)' }).getAttribute('href')).toBe('/review/scheme?scheme=urn:s:life');
 		expect(screen.queryAllByRole('button')).toHaveLength(0);

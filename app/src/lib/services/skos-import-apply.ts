@@ -87,6 +87,7 @@ function mergeConcept(existing: ConceptDraft, imp: ImportedConcept, takeLabels: 
 	return {
 		...existing,
 		prefLabels,
+		disambiguation: imp.disambiguation.trim() ? imp.disambiguation.trim() : existing.disambiguation,
 		altLabels: union(existing.altLabels, imp.altLabels, labelKey),
 		hiddenLabels: union(existing.hiddenLabels, imp.hiddenLabels, labelKey),
 		definitions: withTexts(existing.definitions, imp.definitions),
@@ -132,7 +133,7 @@ export function selectImportWrites(plan: ImportPlan, existing: SkosVocabulary, d
 		if (e.status === 'new' && target) {
 			const base = working.get(target)?.draft ?? (existingConcepts.get(target) ? draftOf(existingConcepts.get(target)!) : null);
 			if (!base) { writes.rejected.push({ iri: e.iri, reason: `The concept ${target} it is marked the same as does not exist` }); continue; }
-			const labelsAsAlt: ImportedConcept = { ...imp, prefLabels: [], altLabels: union(imp.prefLabels, imp.altLabels, labelKey), definitions: [], scopeNotes: [], schemeIri: '', topConcept: false };
+			const labelsAsAlt: ImportedConcept = { ...imp, prefLabels: [], disambiguation: '', altLabels: union(imp.prefLabels, imp.altLabels, labelKey), definitions: [], scopeNotes: [], schemeIri: '', topConcept: false };
 			const draft = mergeConcept(base, labelsAsAlt, false);
 			const prev = working.get(target)?.write;
 			const write: ConceptWrite = {

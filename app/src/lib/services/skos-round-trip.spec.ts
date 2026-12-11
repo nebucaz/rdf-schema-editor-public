@@ -34,10 +34,16 @@ describe('round trip with the workforce thesaurus (STORY-419)', () => {
 		const original = new Parser().parse(WORKFORCE_TURTLE);
 		const expected = triples(original);
 		// Documented additions of the export: the inverse of every broader, both halves of related.
+		const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 		for (const q of original) {
 			if (q.predicate.value === SKOS.broader) expected.add(`${q.object.value} ${SKOS.narrower} ${q.subject.value}`);
 			if (q.predicate.value === SKOS.related) expected.add(`${q.object.value} ${SKOS.related} ${q.subject.value}`);
 			if (q.predicate.value === SKOS.narrower) expected.add(`${q.object.value} ${SKOS.broader} ${q.subject.value}`);
+			// STORY-623: a legacy rdfs:label scheme name is normalized to skos:prefLabel on export.
+			if (q.predicate.value === RDFS_LABEL) {
+				expected.delete(`${q.subject.value} ${RDFS_LABEL} ${q.object.value}`);
+				expected.add(`${q.subject.value} ${SKOS.prefLabel} ${q.object.value}`);
+			}
 		}
 		const got = triples(new Parser().parse(exported));
 		expect([...got].filter((t) => !expected.has(t))).toEqual([]);

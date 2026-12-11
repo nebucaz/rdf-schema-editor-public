@@ -67,17 +67,21 @@ export interface SchemeScope {
 
 export interface ConceptScheme {
 	iri: string;
-	name: string;
-	description: string;
+	/** `skos:prefLabel`, one per language; a scheme read before this model existed falls back to a
+	 *  single untagged value from the legacy `rdfs:label`. */
+	name: LangText[];
+	/** `rdfs:comment`, one per language. */
+	description: LangText[];
 	scope: SchemeScope;
 	/** Dublin Core description; absent on a scheme loaded without it. */
 	metadata?: SchemeMetadata;
 }
 
-/** A scheme's readable name: its label, else its Dublin Core title, else the local name of its IRI (after `#`
- *  or the last `/`). The stored label is never rewritten; this is for display only. */
-export function schemeDisplayName(scheme: Pick<ConceptScheme, 'iri' | 'name' | 'metadata'>): string {
-	const name = scheme.name?.trim();
+/** A scheme's readable name: its label (preferring `lang` when given), else its Dublin Core title,
+ *  else the local name of its IRI (after `#` or the last `/`). The stored label is never rewritten;
+ *  this is for display only. */
+export function schemeDisplayName(scheme: Pick<ConceptScheme, 'iri' | 'name' | 'metadata'>, lang?: string): string {
+	const name = primaryText(scheme.name, lang);
 	if (name) return name;
 	const title = scheme.metadata?.title?.trim();
 	if (title) return title;
@@ -207,6 +211,27 @@ export function validateConceptDraft(d: ConceptDraft): string[] {
 	}
 	if (d.status !== 'proposed' && !d.definitions.some(hasText)) errors.push('A definition is required before a concept is approved');
 	if (d.topConcept && !d.schemeIri.trim()) errors.push('A top concept needs a scheme');
+	return errors;
+}
+
+/** Same shape `validateConceptDraft` uses: an invalid language tag or two values for the same
+ *  language on a scheme's name or description. A scheme may have no name/description at all. */
+export function validateSchemeLangTexts(name: LangText[], description: LangText[]): string[] {
+	const errors: string[] = [];
+	const add = (msg: string) => {
+		if (!errors.includes(msg)) errors.push(msg);
+	};
+	for (const v of [...name, ...description].filter(hasText)) {
+		if (!isValidLangTag(v.lang.trim())) add(`Invalid language tag "${v.lang.trim()}"`);
+	}
+	for (const [values, noun] of [[name, 'name'], [description, 'description']] as const) {
+		const langs = new Set<string>();
+		for (const v of values.filter(hasText)) {
+			const lang = v.lang.trim().toLowerCase();
+			if (langs.has(lang)) add(`Only one ${noun} per language (${lang || 'none'})`);
+			langs.add(lang);
+		}
+	}
 	return errors;
 }
 

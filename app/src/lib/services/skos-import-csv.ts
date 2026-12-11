@@ -67,6 +67,25 @@ export function readCsvHeaders(text: string, columnMap: Record<string, string> =
 	return { headers, unknown: headers.filter((h) => h && !classify(h, columnMap)) };
 }
 
+/** Fields whose value is language-bearing text (import-language-controls STORY-624); `scheme`, `iri`, `notation`,
+ *  `broader`, `related` and the indented levels are names/references, not text in a language. */
+const LANGUAGE_BEARING_FIELDS = new Set<CsvField>(['prefLabel', 'altLabel', 'hiddenLabel', 'definition']);
+
+/** Fills in `language` (the dialog-level "Import language" default) on every column that resolves to a
+ *  language-bearing field and does not already state one, via its header text or `columnMap` itself — it never
+ *  overrides a column that already carries an explicit `@lang`. `columnMap` and its result are header -> mapping
+ *  string, the same shape `parseSkosCsv`'s `columnMap` option takes. Pure. */
+export function applyDefaultLanguage(headers: string[], columnMap: Record<string, string>, language: string): Record<string, string> {
+	const lang = language.trim();
+	if (!lang) return columnMap;
+	const result = { ...columnMap };
+	for (const header of headers) {
+		const col = classify(header, columnMap);
+		if (col && LANGUAGE_BEARING_FIELDS.has(col.field) && !col.lang) result[header] = `${col.field}@${lang}`;
+	}
+	return result;
+}
+
 export interface CsvImportOptions {
 	/** The core vocabulary namespace; concept and scheme IRIs are minted under it. */
 	coreBaseIri: string;
@@ -82,7 +101,10 @@ const UNPRINTABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
 interface Row {
 	number: number;
+	/** The first non-empty `scheme`/`scheme@<lang>` cell's text, used to mint the scheme's IRI. */
 	scheme: string;
+	/** Every `scheme@<lang>` cell of this row, for the scheme's `LangText[]` name. */
+	schemeName: LangText[];
 	iri: string;
 	label: LangText[];
 	notation: string[];
@@ -117,7 +139,7 @@ export function parseSkosCsv(text: string, options: CsvImportOptions): ParsedImp
 			errors.push({ code: 'unreadable-row', row: number, message: `Row ${number}: the line has ${cells.length} cells but the header has ${headers.length}` });
 			continue;
 		}
-		const row: Row = { number, scheme: '', iri: '', label: [], notation: [], definitions: [], alt: [], hidden: [], broader: [], related: [], level: 0, levelLabel: '' };
+		const row: Row = { number, scheme: '', schemeName: [], iri: '', label: [], notation: [], definitions: [], alt: [], hidden: [], broader: [], related: [], level: 0, levelLabel: '' };
 		let stripped = false;
 		cells.forEach((raw, i) => {
 			const col = columns[i];
@@ -128,7 +150,10 @@ export function parseSkosCsv(text: string, options: CsvImportOptions): ParsedImp
 			if (!value) return;
 			const labels = (list: LangText[]) => splitValues(value).forEach((t) => list.push({ text: t, lang: col.lang }));
 			switch (col.field) {
-				case 'scheme': row.scheme = value; break;
+				case 'scheme':
+					if (!row.scheme) row.scheme = value;
+					row.schemeName.push({ text: value, lang: col.lang });
+					break;
 				case 'iri': row.iri = value; break;
 				case 'notation': row.notation.push(...splitValues(value)); break;
 				case 'prefLabel': row.label.push({ text: value, lang: col.lang }); break;
@@ -165,9 +190,9 @@ export function parseSkosCsv(text: string, options: CsvImportOptions): ParsedImp
 			continue;
 		}
 		const schemeIri = row.scheme ? conceptSchemeIri(row.scheme, options.coreBaseIri) : '';
-		if (row.scheme && !schemes.has(schemeIri)) schemes.set(schemeIri, { iri: schemeIri, name: row.scheme, description: '', title: '', creator: '', publisher: '', rights: '' });
+		if (row.scheme && !schemes.has(schemeIri)) schemes.set(schemeIri, { iri: schemeIri, name: row.schemeName, description: [], title: '', creator: '', publisher: '', rights: '' });
 		concepts.set(iri, {
-			iri, prefLabels: row.label, altLabels: row.alt, hiddenLabels: row.hidden, definitions: row.definitions, scopeNotes: [], notation: row.notation,
+			iri, prefLabels: row.label, disambiguation: '', altLabels: row.alt, hiddenLabels: row.hidden, definitions: row.definitions, scopeNotes: [], notation: row.notation,
 			example: [], editorialNote: [], schemeIri, topConcept: false, broader: [], related: [], mappings: []
 		});
 		iriOfRow.set(row, iri);

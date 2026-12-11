@@ -7,7 +7,7 @@ import type { Concept, ConceptScheme } from '#lib/services/skos-concept.js';
 const scope = { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' };
 const CORE = 'http://x/core';
 const scheme = (iri: string, name: string): ConceptScheme => ({
-	iri, name, description: '', scope, metadata: { title: '', creator: '', publisher: '', rights: '', modified: '2026-11-01T10:00:00Z' }
+	iri, name: name ? [{ text: name, lang: '' }] : [], description: [], scope, metadata: { title: '', creator: '', publisher: '', rights: '', modified: '2026-11-01T10:00:00Z' }
 });
 const concept = (iri: string, schemeIri: string, over: Partial<Concept> = {}): Concept => ({
 	iri, prefLabels: [{ text: iri, lang: 'en' }], altLabels: [], hiddenLabels: [], definitions: [], scopeNotes: [], disambiguation: '',
@@ -30,6 +30,7 @@ function setup(over: { state?: Partial<ListUrlState> } = {}) {
 		listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' as const, ...over.state },
 		onStateChange: vi.fn(),
 		onAdd: vi.fn(async (_draft: { name: string; description: string }) => schemes[0].iri),
+		onSaveLanguage: vi.fn(async () => {}),
 		onSaveScope: vi.fn(async () => {}),
 		onSaveMetadata: vi.fn(async () => {}),
 		onDelete: vi.fn(async (_iri: string, _force: boolean) => ({ deleted: true, concepts: [] as string[], linkedClasses: [] as string[], conceptProperties: [] as string[], collections: [] as string[] }))
@@ -98,10 +99,95 @@ describe('VocabularySchemesTab (STORY-449)', () => {
 
 	it('explains the empty state', () => {
 		render(VocabularySchemesTab, {
-			props: { core: CORE, schemes: [], concepts: [], listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' }, onStateChange: () => {}, onAdd: async () => '', onSaveScope: async () => {}, onSaveMetadata: async () => {}, onDelete: async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }) }
+			props: { core: CORE, schemes: [], concepts: [], listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' }, onStateChange: () => {}, onAdd: async () => '', onSaveLanguage: async () => {}, onSaveScope: async () => {}, onSaveMetadata: async () => {}, onDelete: async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }) }
 		});
 		expect(screen.getByText('No results')).toBeInTheDocument();
 		expect(screen.getByText(/A scheme groups concepts/)).toBeInTheDocument();
+	});
+
+	describe('Scheme name/description (STORY-621)', () => {
+		it('shows every language of the name in the detail heading', async () => {
+			const multi = [{ ...schemes[0], name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }] }, schemes[1]];
+			render(VocabularySchemesTab, {
+				props: {
+					core: CORE, schemes: multi, concepts, listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' as const },
+					onStateChange: vi.fn(), onAdd: vi.fn(async () => multi[0].iri), onSaveLanguage: vi.fn(async () => {}),
+					onSaveScope: vi.fn(async () => {}), onSaveMetadata: vi.fn(async () => {}),
+					onDelete: vi.fn(async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }))
+				}
+			});
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			expect(screen.getByRole('heading', { name: 'Glossary (en), Glossar (de)' })).toBeInTheDocument();
+		});
+
+		it('opens a legacy, language-less scheme as a single "No language" tab', async () => {
+			const legacy = [{ ...schemes[1], name: [{ text: 'Old scheme', lang: '' }] }];
+			render(VocabularySchemesTab, {
+				props: {
+					core: CORE, schemes: legacy, concepts: [], listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' as const },
+					onStateChange: vi.fn(), onAdd: vi.fn(async () => legacy[0].iri), onSaveLanguage: vi.fn(async () => {}),
+					onSaveScope: vi.fn(async () => {}), onSaveMetadata: vi.fn(async () => {}),
+					onDelete: vi.fn(async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }))
+				}
+			});
+			await fireEvent.click(screen.getByRole('button', { name: /^Old scheme/ }));
+			const tabs = screen.getAllByRole('tab');
+			expect(tabs).toHaveLength(1);
+			expect(tabs[0]).toHaveTextContent('No language');
+			expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Old scheme');
+		});
+
+		it('adds a language, edits it and saves through onSaveLanguage', async () => {
+			const props = setup();
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			await fireEvent.input(screen.getByLabelText('New language tag'), { target: { value: 'de' } });
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			await fireEvent.click(screen.getByRole('tab', { name: 'de' }));
+			await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Glossar' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+			expect(props.onSaveLanguage).toHaveBeenCalledWith(
+				schemes[0].iri,
+				[{ text: 'Glossary', lang: '' }, { text: 'Glossar', lang: 'de' }],
+				[]
+			);
+		});
+
+		it('rejects an invalid tag', async () => {
+			setup();
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			await fireEvent.input(screen.getByLabelText('New language tag'), { target: { value: '??' } });
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			expect(await screen.findByText('Invalid language tag "??"')).toBeInTheDocument();
+		});
+
+		it('rejects a language already in use', async () => {
+			const withEn = [{ ...schemes[0], name: [{ text: 'Glossary', lang: 'en' }] }, schemes[1]];
+			render(VocabularySchemesTab, {
+				props: {
+					core: CORE, schemes: withEn, concepts, listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' as const },
+					onStateChange: vi.fn(), onAdd: vi.fn(async () => withEn[0].iri), onSaveLanguage: vi.fn(async () => {}),
+					onSaveScope: vi.fn(async () => {}), onSaveMetadata: vi.fn(async () => {}),
+					onDelete: vi.fn(async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }))
+				}
+			});
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			await fireEvent.input(screen.getByLabelText('New language tag'), { target: { value: 'en' } });
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			expect(await screen.findByText('Language "en" is already there')).toBeInTheDocument();
+		});
+
+		it('disables removing the last language and asks for confirmation otherwise', async () => {
+			setup();
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			expect(screen.getByRole('button', { name: 'Remove language' })).toBeDisabled();
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			await fireEvent.input(screen.getByLabelText('New language tag'), { target: { value: 'de' } });
+			await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Remove language' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Remove de' }));
+			expect(screen.getAllByRole('tab')).toHaveLength(1);
+		});
 	});
 
 	describe('Delete scheme', () => {

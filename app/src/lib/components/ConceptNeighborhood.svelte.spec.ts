@@ -59,7 +59,7 @@ describe('ConceptNeighborhood', () => {
 	});
 });
 const flat = (id: string, over: Partial<Concept> = {}): Concept => concept(id, { schemeIri: 'urn:s:life', ...over });
-const schemes = [{ iri: 'urn:s:life', name: 'Lifecycle', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
+const schemes = [{ iri: 'urn:s:life', name: [{ text: 'Lifecycle', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
 
 describe('ConceptNeighborhood scheme node', () => {
 	it('draws a flat concept hanging off its scheme, where there used to be nothing', () => {

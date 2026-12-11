@@ -55,6 +55,33 @@ describe('serializeSkosTurtle (STORY-411)', () => {
 		expect(has(out, SCHEME, `${DCT}modified`, '2026-11-17T06:30:15Z')).toBe(true);
 	});
 
+	it('writes the scheme name as skos:prefLabel and the description as rdfs:comment, one per language (STORY-623)', () => {
+		const RDFS_COMMENT = 'http://www.w3.org/2000/01/rdf-schema#comment';
+		expect(has(out, SCHEME, SKOS.prefLabel, 'Workforce')).toBe(true);
+		expect(has(out, SCHEME, RDFS_COMMENT, 'People who work here.')).toBe(true);
+	});
+
+	it('exports a scheme name/description in two languages as two triples each', () => {
+		const vocab = {
+			...fixtureVocabulary(),
+			schemes: fixtureVocabulary().schemes.map((s) =>
+				s.iri === SCHEME ? { ...s, name: [{ text: 'Workforce', lang: 'en' }, { text: 'Belegschaft', lang: 'de' }], description: [{ text: 'People who work here.', lang: 'en' }, { text: 'Leute, die hier arbeiten.', lang: 'de' }] } : s
+			)
+		};
+		const ttl = serializeSkosTurtle(vocab, { schemeIri: SCHEME });
+		const RDFS_COMMENT = 'http://www.w3.org/2000/01/rdf-schema#comment';
+		const names = parse(ttl).filter((q) => q.subject.value === SCHEME && q.predicate.value === SKOS.prefLabel);
+		expect(names.map((q) => [q.object.value, (q.object as { language: string }).language]).sort()).toEqual([
+			['Belegschaft', 'de'],
+			['Workforce', 'en']
+		]);
+		const descriptions = parse(ttl).filter((q) => q.subject.value === SCHEME && q.predicate.value === RDFS_COMMENT);
+		expect(descriptions.map((q) => [q.object.value, (q.object as { language: string }).language]).sort()).toEqual([
+			['Leute, die hier arbeiten.', 'de'],
+			['People who work here.', 'en']
+		]);
+	});
+
 	it('states every related link in both directions and every broader with its narrower', () => {
 		expect(has(out, c('Manager'), SKOS.related, c('Consultant'))).toBe(true);
 		expect(has(out, c('Consultant'), SKOS.related, c('Manager'))).toBe(true);

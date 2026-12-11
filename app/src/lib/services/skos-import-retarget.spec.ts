@@ -53,10 +53,15 @@ ex:A a skos:Concept ; skos:prefLabel "A"@en ; skos:exactMatch <http://other.exam
 
 	it('creates a new scheme for the chosen name', () => {
 		const out = retargetImport(parsed, { scheme: { kind: 'new', iri: `${TO}Assets`, name: ' Assets ' } });
-		expect(out.schemes).toMatchObject([{ iri: `${TO}Assets`, name: 'Assets' }]);
+		expect(out.schemes).toMatchObject([{ iri: `${TO}Assets`, name: [{ text: 'Assets', lang: '' }] }]);
 		const plan = buildImportPlan(out, empty);
 		expect(plan.entries.filter((e) => e.kind === 'scheme')).toHaveLength(1);
 		expect(plan.entries.filter((e) => e.kind === 'concept')).toHaveLength(parsed.concepts.length);
+	});
+
+	it('tags the new scheme name with the chosen language', () => {
+		const out = retargetImport(parsed, { scheme: { kind: 'new', iri: `${TO}Assets`, name: 'Assets', lang: 'de' } });
+		expect(out.schemes).toMatchObject([{ name: [{ text: 'Assets', lang: 'de' }] }]);
 	});
 
 	it('changes nothing without options', () => {

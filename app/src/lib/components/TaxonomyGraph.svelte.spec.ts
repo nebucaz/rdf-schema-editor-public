@@ -5,7 +5,7 @@ import TaxonomyGraph from './TaxonomyGraph.svelte';
 import type { Concept, ConceptScheme } from '#lib/services/skos-concept.js';
 
 const SCHEME = 'urn:scheme:a';
-const schemes = [{ iri: SCHEME, name: 'A', description: '', scope: {} }] as unknown as ConceptScheme[];
+const schemes = [{ iri: SCHEME, name: [{ text: 'A', lang: '' }], description: [], scope: {} }] as unknown as ConceptScheme[];
 
 const concept = (id: string, over: Partial<Concept> = {}): Concept =>
 	({

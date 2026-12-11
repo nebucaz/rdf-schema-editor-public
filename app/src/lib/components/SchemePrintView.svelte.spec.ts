@@ -6,8 +6,8 @@ import type { Concept, ConceptScheme } from '#lib/services/skos-concept.js';
 
 const scheme: ConceptScheme = {
 	iri: 's',
-	name: 'Workforce',
-	description: 'Roles in the hospital',
+	name: [{ text: 'Workforce', lang: '' }],
+	description: [{ text: 'Roles in the hospital', lang: '' }],
 	scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' },
 	metadata: { title: 'Workforce thesaurus', creator: 'HR', publisher: 'Hospital', rights: 'CC-BY', modified: '2026-11-01T10:00:00Z' }
 };

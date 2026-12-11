@@ -62,8 +62,8 @@
 	<p role="alert">This scheme was not found. It may have been deleted, or the link is incomplete.</p>
 {:else}
 	<article class="scheme">
-		<h1>{scheme.metadata?.title || schemeDisplayName(scheme)}</h1>
-		{#if scheme.description}<p class="lead">{scheme.description}</p>{/if}
+		<h1>{scheme.metadata?.title || schemeDisplayName(scheme, lang)}</h1>
+		{#if primaryText(scheme.description, lang)}<p class="lead">{primaryText(scheme.description, lang)}</p>{/if}
 		{#if meta.length}
 			<dl class="meta">
 				{#each meta as [label, value] (label)}<dt>{label}</dt><dd>{value}</dd>{/each}

@@ -18,6 +18,7 @@ import {
 	nextStatuses,
 	normaliseLabel,
 	validateConceptDraft,
+	validateSchemeLangTexts,
 	validateStatusChange,
 	type ConceptDraft
 } from './skos-concept';
@@ -236,9 +237,9 @@ describe('concept list helpers (STORY-323)', () => {
 });
 
 describe('schemeDisplayName (STORY-444)', () => {
-	const scheme = (over: object) => ({ iri: 'http://x.org/core/vocab#Glossary', name: '', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' }, ...over });
+	const scheme = (over: object) => ({ iri: 'http://x.org/core/vocab#Glossary', name: [], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' }, ...over });
 	it('prefers the name', () => {
-		expect(schemeDisplayName(scheme({ name: 'Glossary' }))).toBe('Glossary');
+		expect(schemeDisplayName(scheme({ name: [{ text: 'Glossary', lang: '' }] }))).toBe('Glossary');
 	});
 	it('falls back to the Dublin Core title', () => {
 		const metadata = { title: 'Business glossary', creator: '', publisher: '', rights: '', modified: '' };
@@ -250,9 +251,30 @@ describe('schemeDisplayName (STORY-444)', () => {
 		expect(schemeDisplayName(scheme({ iri: 'http://x.org/schemes/Products/' }))).toBe('Products');
 	});
 	it('treats whitespace as empty and never returns an empty string for an IRI', () => {
-		expect(schemeDisplayName(scheme({ name: '  ' }))).toBe('Glossary');
+		expect(schemeDisplayName(scheme({ name: [{ text: '  ', lang: '' }] }))).toBe('Glossary');
 		expect(schemeDisplayName(scheme({ iri: '' }))).toBe('');
 		expect(schemeDisplayName(scheme({ iri: 'urn:scheme' }))).toBe('urn:scheme');
+	});
+	it('prefers the given language, falling back to the first non-empty text', () => {
+		const multi = scheme({ name: [{ text: 'Glossar', lang: 'de' }, { text: 'Glossary', lang: 'en' }] });
+		expect(schemeDisplayName(multi, 'en')).toBe('Glossary');
+		expect(schemeDisplayName(multi, 'fr')).toBe('Glossar');
+	});
+});
+
+describe('validateSchemeLangTexts (STORY-620)', () => {
+	it('allows an empty scheme', () => {
+		expect(validateSchemeLangTexts([], [])).toEqual([]);
+	});
+	it('rejects an invalid language tag on either field', () => {
+		expect(validateSchemeLangTexts([{ text: 'Glossary', lang: '??' }], [])).toEqual(['Invalid language tag "??"']);
+		expect(validateSchemeLangTexts([], [{ text: 'Terms', lang: '??' }])).toEqual(['Invalid language tag "??"']);
+	});
+	it('rejects two names (or descriptions) for the same language', () => {
+		const name = [{ text: 'Glossary', lang: 'en' }, { text: 'Lexicon', lang: 'en' }];
+		expect(validateSchemeLangTexts(name, [])).toEqual(['Only one name per language (en)']);
+		const description = [{ text: 'A', lang: '' }, { text: 'B', lang: '' }];
+		expect(validateSchemeLangTexts([], description)).toEqual(['Only one description per language (none)']);
 	});
 });
 

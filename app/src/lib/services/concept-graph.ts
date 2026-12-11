@@ -134,7 +134,7 @@ export function buildSchemeGraph(concepts: Concept[], schemes: ConceptScheme[], 
 	addLayers(drawnLinks, nodes, concepts, options);
 
 	return {
-		schemeName: schemeDisplayName(schemes.find((s) => s.iri === options.schemeIri) ?? { iri: options.schemeIri, name: '' }),
+		schemeName: schemeDisplayName(schemes.find((s) => s.iri === options.schemeIri) ?? { iri: options.schemeIri, name: [] }),
 		nodes,
 		links: drawnLinks,
 		truncated: rootsCut || nodes.some((n) => n.hiddenChildren > 0),

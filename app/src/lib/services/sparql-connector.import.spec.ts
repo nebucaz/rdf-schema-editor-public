@@ -42,7 +42,7 @@ describe('SparqlConnector.applyImportPlan (STORY-417)', () => {
 		await connector().applyImportPlan(
 			CORE,
 			writes({
-				schemes: [{ iri: SCHEME, mode: 'insert', scheme: { iri: SCHEME, name: 'Glossary', description: '', title: 'The "glossary"', creator: '', publisher: 'https://ex.org/p', rights: '' } }],
+				schemes: [{ iri: SCHEME, mode: 'insert', scheme: { iri: SCHEME, name: [{ text: 'Glossary', lang: '' }], description: [], title: 'The "glossary"', creator: '', publisher: 'https://ex.org/p', rights: '' } }],
 				concepts: [
 					{ iri: `${VOCAB}#Alpha`, mode: 'insert', draft: draft(), broader: [`${VOCAB}#Root`], related: [`${VOCAB}#Beta`], mappings: [{ kind: 'exactMatch', target: 'http://o.example/A' }] }
 				],
@@ -61,6 +61,31 @@ describe('SparqlConnector.applyImportPlan (STORY-417)', () => {
 		expect(u).toContain('"The \\"glossary\\""');
 		expect(u).toContain(`<${SKOS.memberList}> ( <${VOCAB}#Alpha> )`);
 		expect(u).toMatch(new RegExp(`<${SCHEME}> <http://purl.org/dc/terms/modified> "\\d{4}-\\d\\d-\\d\\dT[\\d:]+Z"`));
+		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#label> "Glossary"`);
+	});
+
+	it('writes one rdfs:label/rdfs:comment triple per language for a scheme (STORY-622)', async () => {
+		const m = mockFetch();
+		vi.stubGlobal('fetch', m.fn);
+		await connector().applyImportPlan(
+			CORE,
+			writes({
+				schemes: [{
+					iri: SCHEME,
+					mode: 'insert',
+					scheme: {
+						iri: SCHEME,
+						name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }],
+						description: [{ text: 'Terms', lang: 'en' }],
+						title: '', creator: '', publisher: '', rights: ''
+					}
+				}]
+			})
+		);
+		const u = m.updates[0];
+		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#label> "Glossary"@en`);
+		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#label> "Glossar"@de`);
+		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#comment> "Terms"@en`);
 	});
 
 	it('writes skos:hasTopConcept beside topConceptOf for a top concept (STORY-445)', async () => {

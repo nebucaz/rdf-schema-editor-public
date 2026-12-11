@@ -4,7 +4,7 @@ import TaxonomyViews from './TaxonomyViews.svelte';
 import type { Concept, ConceptScheme } from '#lib/services/skos-concept.js';
 
 const mkScheme = (iri: string, name: string) =>
-	({ iri, name, description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }) as ConceptScheme;
+	({ iri, name: [{ text: name, lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }) as ConceptScheme;
 const A = mkScheme('urn:scheme:a', 'Alpha');
 const B = mkScheme('urn:scheme:b', 'Beta');
 const concept = (id: string, schemeIri: string, over: Partial<Concept> = {}): Concept =>

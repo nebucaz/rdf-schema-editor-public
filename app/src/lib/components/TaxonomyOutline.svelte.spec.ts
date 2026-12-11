@@ -6,7 +6,7 @@ import type { TaxonomyNode } from '#lib/services/taxonomy-tree.js';
 
 const SCHEME = 'urn:scheme:a';
 const scheme: ConceptScheme = {
-	iri: SCHEME, name: 'Glossary', description: '',
+	iri: SCHEME, name: [{ text: 'Glossary', lang: '' }], description: [],
 	scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' }
 };
 const concept = (id: string, over: Partial<Concept> = {}): Concept => ({

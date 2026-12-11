@@ -14,8 +14,8 @@ const c = (iri: string, label: string, over: Partial<Concept> = {}): Concept => 
 
 const scope = { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' };
 const schemes = [
-	{ iri: 'urn:s1', name: 'Glossary', description: '', scope },
-	{ iri: 'urn:s2', name: 'Products', description: '', scope }
+	{ iri: 'urn:s1', name: [{ text: 'Glossary', lang: '' }], description: [], scope },
+	{ iri: 'urn:s2', name: [{ text: 'Products', lang: '' }], description: [], scope }
 ];
 const concepts = [
 	c('urn:1', 'Customer'),
@@ -33,7 +33,7 @@ describe('ConceptList (STORY-448)', () => {
 	});
 
 	it('shows the local name for a scheme without a label (STORY-444)', () => {
-		const unnamed = [{ ...schemes[0], iri: 'http://x.org/core/vocab#Glossary', name: '' }];
+		const unnamed = [{ ...schemes[0], iri: 'http://x.org/core/vocab#Glossary', name: [] }];
 		render(ConceptList, { props: { concepts: [c('urn:1', 'Customer', { schemeIri: unnamed[0].iri })], schemes: unnamed, onSelect: () => {} } });
 		expect(rows()).toEqual(['Customer active Glossary']);
 	});

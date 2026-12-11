@@ -14,18 +14,28 @@ const empty: SkosVocabulary = { schemes: [], concepts: [], collections: [] };
 const plan = (turtle: string, existing = empty) => buildImportPlan(parseSkosTurtle(P + turtle), existing);
 const entry = (p: ImportPlan, iri: string) => p.entries.find((e) => e.iri === iri)!;
 
-describe('scheme names from skos:prefLabel', () => {
+describe('scheme names from skos:prefLabel (per-language, STORY-622)', () => {
 	const parse = (t: string) => parseSkosTurtle(P + t);
 
 	it('uses skos:prefLabel as the scheme name when there is no rdfs:label, without reporting it as skipped', () => {
 		const p = parse('ex:S a skos:ConceptScheme ; skos:prefLabel "Lifecycle"@en .');
-		expect(p.schemes[0].name).toBe('Lifecycle');
+		expect(p.schemes[0].name).toEqual([{ text: 'Lifecycle', lang: 'en' }]);
 		expect(p.skipped).toEqual([]);
 	});
 
-	it('prefers rdfs:label over skos:prefLabel, whatever the order', () => {
+	it('reads every language of skos:prefLabel, not just one', () => {
+		const p = parse('ex:S a skos:ConceptScheme ; skos:prefLabel "Lifecycle"@en , "Lebenszyklus"@de .');
+		expect(p.schemes[0].name).toEqual([{ text: 'Lifecycle', lang: 'en' }, { text: 'Lebenszyklus', lang: 'de' }]);
+	});
+
+	it('prefers rdfs:label over skos:prefLabel of the same (untagged) language, whatever the order', () => {
+		const p = parse('ex:S a skos:ConceptScheme ; skos:prefLabel "Pref" ; rdfs:label "Label" .');
+		expect(p.schemes[0].name).toEqual([{ text: 'Label', lang: '' }]);
+	});
+
+	it('keeps an skos:prefLabel of a different language untouched beside an rdfs:label', () => {
 		const p = parse('ex:S a skos:ConceptScheme ; skos:prefLabel "Pref"@en ; rdfs:label "Label" .');
-		expect(p.schemes[0].name).toBe('Label');
+		expect(p.schemes[0].name).toEqual(expect.arrayContaining([{ text: 'Pref', lang: 'en' }, { text: 'Label', lang: '' }]));
 	});
 });
 
@@ -100,6 +110,29 @@ ex:Brand a skos:Concept ; skos:prefLabel "Brand"@en .`, existing);
 	it('a field the file leaves out never counts as a change', () => {
 		const p = plan(`ex:Manager a skos:Concept ; skos:prefLabel "Manager"@en .`, fixtureVocabulary());
 		expect(entry(p, c('Manager')).status).toBe('unchanged');
+	});
+
+	describe('scheme diff, per language (STORY-622)', () => {
+		it('reports one PropertyChange per language that differs, naming the language that changed', () => {
+			const existing = fixtureVocabulary();
+			const p = plan(`<${SCHEME}> a skos:ConceptScheme ; skos:prefLabel "Workforce" , "Belegschaft"@de .`, existing);
+			const s = entry(p, SCHEME);
+			expect(s.status).toBe('changed');
+			expect(s.changes).toEqual([{ property: 'name@de', before: '', after: 'Belegschaft' }]);
+		});
+
+		it('is unchanged when every language of the name/description already matches', () => {
+			const existing = fixtureVocabulary();
+			const p = plan(`<${SCHEME}> a skos:ConceptScheme ; skos:prefLabel "Workforce" ; rdfs:comment "People who work here." .`, existing);
+			expect(entry(p, SCHEME).status).toBe('unchanged');
+		});
+
+		it('a scheme new to the vocabulary is "new" with the LangText[] import carried through unchanged', () => {
+			const p = plan('ex:S a skos:ConceptScheme ; skos:prefLabel "Lifecycle"@en , "Lebenszyklus"@de .');
+			const s = entry(p, c('S'));
+			expect(s.status).toBe('new');
+			expect(s.kind === 'scheme' && s.imported.name).toEqual([{ text: 'Lifecycle', lang: 'en' }, { text: 'Lebenszyklus', lang: 'de' }]);
+		});
 	});
 
 	it('flags a notation already used in the same scheme as conflicting', () => {
@@ -182,5 +215,15 @@ ex:B a skos:Concept ; skos:prefLabel "B"@en .`);
 		expect(p.errors).toEqual([]);
 		expect(p.counts).toMatchObject({ new: 0, changed: 0, conflicting: 0 });
 		expect(p.counts.unchanged).toBe(existing.concepts.length + existing.collections.length + existing.schemes.length);
+	});
+});
+
+describe('ParsedImport.similar merges into the plan (STORY-626)', () => {
+	it('carries a reader-supplied similar match (e.g. an in-file near-duplicate) alongside new-vs-existing matches', () => {
+		const parsed = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha"@en .');
+		const withSimilar = { ...parsed, similar: [{ importedIri: c('A'), existingIri: c('B'), match: 'similar' as const, via: 'preferred' as const, label: 'Beta' }] };
+		const p = buildImportPlan(withSimilar, empty);
+		expect(p.similar).toEqual([{ importedIri: c('A'), existingIri: c('B'), match: 'similar', via: 'preferred', label: 'Beta' }]);
+		expect(p.counts.similar).toBe(1);
 	});
 });

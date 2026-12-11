@@ -79,12 +79,12 @@ export const fixtureCollections: SkosCollection[] = [
 export const fixtureSchemes: ConceptScheme[] = [
 	{
 		iri: SCHEME,
-		name: 'Workforce',
-		description: 'People who work here.',
+		name: [{ text: 'Workforce', lang: '' }],
+		description: [{ text: 'People who work here.', lang: '' }],
 		scope: { purpose: 'Shared HR terms', decisionsSupported: '', outOfScope: '', stakeholders: 'HR' },
 		metadata: { title: 'Workforce thesaurus', creator: 'Data Office', publisher: 'https://example.org/org/hr', rights: 'CC-BY-4.0', modified: '2026-11-17T06:30:15Z' }
 	},
-	{ iri: OTHER_SCHEME, name: 'Facilities', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }
+	{ iri: OTHER_SCHEME, name: [{ text: 'Facilities', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }
 ];
 
 export const fixtureVocabulary = (): SkosVocabulary => ({

@@ -4,7 +4,7 @@ import { buildNeighborhood, buildSchemeGraph } from './concept-graph';
 import type { Concept, ConceptScheme } from './skos-concept';
 
 const SCHEME = 'urn:scheme:a';
-const schemes: ConceptScheme[] = [{ iri: SCHEME, name: 'A', description: '', scope: {} } as unknown as ConceptScheme];
+const schemes: ConceptScheme[] = [{ iri: SCHEME, name: [{ text: 'A', lang: '' }], description: [], scope: {} } as unknown as ConceptScheme];
 
 const concept = (id: string, over: Partial<Concept> = {}): Concept => ({
 	iri: `urn:c:${id}`,
@@ -132,7 +132,7 @@ describe('buildNeighborhood', () => {
 });
 
 describe('buildNeighborhood scheme node', () => {
-	const schemes = [{ iri: SCHEME, name: 'Lifecycle', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
+	const schemes = [{ iri: SCHEME, name: [{ text: 'Lifecycle', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
 
 	it('names the scheme for a concept with no broader concept', () => {
 		const n = buildNeighborhood([top('Draft'), concept('Active')], 'urn:c:Active', schemes);
@@ -150,7 +150,7 @@ describe('buildNeighborhood scheme node', () => {
 	});
 
 	it('falls back to the last part of the scheme IRI when the scheme has no name', () => {
-		const unnamed = [{ ...schemes[0], name: '' }];
+		const unnamed = [{ ...schemes[0], name: [] }];
 		expect(buildNeighborhood([top('A')], 'urn:c:A', unnamed).scheme?.label).toBe(schemeDisplayName(unnamed[0]));
 	});
 });

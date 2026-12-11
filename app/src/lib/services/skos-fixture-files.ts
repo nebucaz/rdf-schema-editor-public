@@ -97,7 +97,9 @@ export function materialiseWrites(existing: SkosVocabulary, writes: ImportWrites
 	for (const w of writes.schemes) {
 		const s = w.scheme;
 		schemes.set(w.iri, {
-			iri: w.iri, name: s.name, description: s.description,
+			iri: w.iri,
+			name: s.name,
+			description: s.description,
 			scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' },
 			metadata: { title: s.title, creator: s.creator, publisher: s.publisher, rights: s.rights, modified: '' }
 		} as ConceptScheme);

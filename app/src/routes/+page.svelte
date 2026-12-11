@@ -12,9 +12,11 @@
 		type Edge,
 		type Connection,
 		type Node,
-		type OnConnectEnd
+		type OnConnectEnd,
+		type Viewport
 	} from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
+	import ViewportSync from '#lib/components/ViewportSync.svelte';
 	import EntityNode, {
 		type EntityAttributeVM,
 		type EntityMemberVM,
@@ -187,6 +189,14 @@
 	let canvasHeight = $state(0);
 	let canvasWrapEl = $state<HTMLDivElement | undefined>();
 
+	/** A programmatic jump (Workspace switch, search select) goes through `<ViewportSync>` instead of
+	 *  assigning `viewport` directly: that bound prop only moves the rendered CSS transform, while the
+	 *  pan-zoom engine keeps its own cached transform on the pane's DOM node. Left to disagree, the next
+	 *  wheel-zoom computes its delta against the stale cached transform and snaps the canvas away from
+	 *  the value just restored. Each assignment is a fresh object so `<ViewportSync>`'s effect reruns
+	 *  even when x/y/zoom repeat a previous request. */
+	let viewportRestoreRequest = $state<Viewport | null>(null);
+
 	// -- Zoom / pointer readout (canvas-navigation Story 004) ----------------------------------------
 	// The pointer position is sampled at most once per animation frame, not on every `pointermove`.
 	let pointerFlow = $state<{ x: number; y: number } | null>(null);
@@ -215,12 +225,12 @@
 		)
 	);
 
-	/** Story 006: jump to a search result by assigning the bound `viewport` (the same way a Workspace
-	 *  switch restores a stored frame), centering the node's measured box. */
+	/** Story 006: jump to a search result through `<ViewportSync>` (the same way a Workspace switch
+	 *  restores a stored frame), centering the node's measured box. */
 	function handleSearchSelect(match: { id: string }) {
 		const node = nodes.find((n) => n.id === match.id);
 		if (!node) return;
-		viewport = panToNode(viewport, canvasWidth, canvasHeight, node.position, {
+		viewportRestoreRequest = panToNode(viewport, canvasWidth, canvasHeight, node.position, {
 			width: node.measured?.width ?? NEW_NODE_SIZE.width,
 			height: node.measured?.height ?? NEW_NODE_SIZE.height
 		});
@@ -3290,7 +3300,7 @@
 		activeNamespaceIri = resolveWorkspaceDefaultNamespace(newWorkspaceRecord, activeNamespaceIri);
 		activeNamespaceStore.setActive(activeNamespaceIri);
 		const storedViewFrame = viewFrameStore.getViewFrame(newWorkspaceIri);
-		if (storedViewFrame) viewport = { ...storedViewFrame };
+		if (storedViewFrame) viewportRestoreRequest = { ...storedViewFrame };
 		await graphDbLayoutStore.reload(newWorkspaceIri);
 		workspaceMembers = graphDbLayoutStore.getMemberIris();
 		if (lastFetchedSchema) buildAndApplyCanvasModel(lastFetchedSchema);
@@ -3610,6 +3620,7 @@
 			<Background variant={BackgroundVariant.Dots} />
 			<Controls />
 			<MiniMap />
+			<ViewportSync request={viewportRestoreRequest} />
 		</SvelteFlow>
 		<CanvasReadout text={readoutText} />
 		<LoadingOverlay active={loading} label={loadingLabel} />

@@ -4,7 +4,7 @@ import type { Concept, ConceptScheme } from './skos-concept';
 
 const scope = { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' };
 const scheme = (iri: string, name: string, modified = ''): ConceptScheme => ({
-	iri, name, description: '', scope,
+	iri, name: name ? [{ text: name, lang: '' }] : [], description: [], scope,
 	metadata: { title: '', creator: '', publisher: '', rights: '', modified }
 });
 const concept = (iri: string, schemeIri: string, over: Partial<Concept> = {}): Concept => ({

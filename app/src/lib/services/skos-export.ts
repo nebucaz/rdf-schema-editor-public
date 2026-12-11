@@ -79,8 +79,8 @@ export function skosExportQuads(vocab: SkosVocabulary, options: SkosExportOption
 
 	for (const scheme of schemes) {
 		add(scheme.iri, RDF_TYPE, namedNode(SKOS.ConceptScheme));
-		if (scheme.name) add(scheme.iri, `${RDFS}label`, lit(scheme.name));
-		if (scheme.description) add(scheme.iri, `${RDFS}comment`, lit(scheme.description));
+		labels(scheme.iri, SKOS.prefLabel, scheme.name);
+		labels(scheme.iri, `${RDFS}comment`, scheme.description);
 		const m = scheme.metadata;
 		if (m?.title) add(scheme.iri, `${DCT}title`, lit(m.title));
 		for (const [p, v] of [[`${DCT}creator`, m?.creator], [`${DCT}publisher`, m?.publisher]] as const) {

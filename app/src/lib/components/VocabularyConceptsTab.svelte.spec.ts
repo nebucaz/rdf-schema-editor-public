@@ -11,8 +11,8 @@ const concept = (iri: string, label: string, schemeIri = 'urn:s1'): Concept => (
 });
 const scope = { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' };
 const schemes = [
-	{ iri: 'urn:s1', name: 'Glossary', description: '', scope },
-	{ iri: 'http://x/vocab#Products', name: '', description: '', scope }
+	{ iri: 'urn:s1', name: [{ text: 'Glossary', lang: '' }], description: [], scope },
+	{ iri: 'http://x/vocab#Products', name: [], description: [], scope }
 ];
 
 function setup(over: { state?: Partial<ListUrlState>; total?: number } = {}) {

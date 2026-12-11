@@ -5,6 +5,7 @@
 import { serializeSkosCsv } from './skos-export-csv';
 import { serializeSkosTurtle, type SkosVocabulary } from './skos-export';
 import { SKOS_SHAPES_TURTLE } from './skos-shapes';
+import { primaryText } from './skos-concept';
 
 export interface ExportSettings {
 	format: 'turtle' | 'csv';
@@ -42,7 +43,7 @@ const slug = (text: string) =>
 
 export function buildExportFiles(vocab: SkosVocabulary, settings: ExportSettings, now: Date = new Date()): ExportFile[] {
 	const scheme = vocab.schemes.find((s) => s.iri === settings.schemeIri);
-	const base = `${(scheme && slug(scheme.name)) || 'vocabulary'}-${now.toISOString().slice(0, 10)}`;
+	const base = `${(scheme && slug(primaryText(scheme.name))) || 'vocabulary'}-${now.toISOString().slice(0, 10)}`;
 	const schemeIri = settings.schemeIri || undefined;
 	if (settings.format === 'csv') {
 		return [{ name: `${base}.csv`, mime: 'text/csv;charset=utf-8', content: serializeSkosCsv(vocab, { schemeIri }) }];

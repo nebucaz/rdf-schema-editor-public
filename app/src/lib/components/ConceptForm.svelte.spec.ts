@@ -24,7 +24,7 @@ const concept = (over: Partial<Concept> = {}): Concept => ({
 	...over
 });
 
-const schemes = [{ iri: 'urn:s:1', name: 'Glossary', description: '', scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
+const schemes = [{ iri: 'urn:s:1', name: [{ text: 'Glossary', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
 
 function setup(props: Record<string, unknown> = {}) {
 	const onSave = vi.fn(async () => {});

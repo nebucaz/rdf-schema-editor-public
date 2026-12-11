@@ -4,6 +4,7 @@ import { recordChange } from './change-log-actions';
 import { suggestBump } from './release';
 import type { ChangeLogItem } from './change-log';
 import { buildImportPlan, parseSkosTurtle } from './skos-import';
+import { parseHierarchyCsv } from './skos-import-hierarchy-csv';
 import { FIXTURE_BASE, fixtureVocabulary } from './skos-fixture';
 import type { SkosVocabulary } from './skos-export';
 import type { Concept } from './skos-concept';
@@ -74,6 +75,21 @@ ex:Contractor a skos:Concept ; skos:prefLabel "Freelancer"@en .`;
 		expect(write.draft.altLabels.map((l) => l.text)).toEqual(['Staff member', 'Staff']);
 		expect(write.draft.definitions).toEqual([{ text: 'A person employed by the organisation.', lang: '' }]);
 		expect(w.summary.merged).toBe(1);
+	});
+
+	it('does not carry an imported disambiguation onto a concept merged via "same as" (schemes-lang follow-up): only labels and relations are added', () => {
+		const existing = fixtureVocabulary();
+		const parsed = parseHierarchyCsv(
+			[['Group', 'Term', 'Definition'], ['G1', 'Manager (Interim)', 'desc']],
+			{ coreBaseIri: 'http://example.org/core', taxonomyName: 'T' }
+		);
+		const imported = parsed.concepts.find((x) => x.prefLabels[0]?.text === 'Manager')!;
+		expect(imported.disambiguation).toBe('Interim');
+		const plan = buildImportPlan(parsed, existing);
+		const w = selectImportWrites(plan, existing, { sameAs: { [imported.iri]: c('Manager') } }, 'f.csv');
+		const write = w.concepts.find((x) => x.iri === c('Manager'))!;
+		expect(write.draft.disambiguation).toBe('');
+		expect(write.draft.altLabels.map((l) => l.text)).toContain('Manager');
 	});
 
 	it('rejects an entry the model would refuse, without failing the others', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinValues, splitValues, formatRef, parseRef } from './skos-csv-format';
 import { serializeSkosCsv } from './skos-export-csv';
+import { parseSkosCsv } from './skos-import-csv';
 import { FIXTURE_BASE, SCHEME, fixtureVocabulary } from './skos-fixture';
 import type { Concept } from './skos-concept';
 
@@ -78,5 +79,35 @@ describe('serializeSkosCsv (STORY-412)', () => {
 		const full = rows(serializeSkosCsv(fixtureVocabulary(), {}));
 		expect(full).toHaveLength(1 + 6);
 		expect(full.some((l) => l.startsWith('Facilities,'))).toBe(true);
+	});
+
+	it('adds one scheme@<lang> column per language the scheme name is in use (STORY-623)', () => {
+		const vocab = {
+			...fixtureVocabulary(),
+			schemes: fixtureVocabulary().schemes.map((s) =>
+				s.iri === SCHEME ? { ...s, name: [{ text: 'Workforce', lang: 'en' }, { text: 'Belegschaft', lang: 'de' }] } : s
+			)
+		};
+		const out = serializeSkosCsv(vocab, { schemeIri: SCHEME });
+		const header = rows(out)[0];
+		expect(header.split(',').slice(0, 2)).toEqual(['scheme@de', 'scheme@en']);
+		const line = rows(out)[1];
+		expect(line.startsWith('Belegschaft,Workforce,')).toBe(true);
+	});
+
+	it('round-trips a two-language scheme name through the CSV importer without losing a language (STORY-622/623)', () => {
+		const vocab = {
+			...fixtureVocabulary(),
+			schemes: fixtureVocabulary().schemes.map((s) =>
+				s.iri === SCHEME ? { ...s, name: [{ text: 'Workforce', lang: 'en' }, { text: 'Belegschaft', lang: 'de' }] } : s
+			)
+		};
+		const out = serializeSkosCsv(vocab, { schemeIri: SCHEME });
+		const parsed = parseSkosCsv(out, { coreBaseIri: 'http://example.org/core' });
+		expect(parsed.schemes).toHaveLength(1);
+		expect(parsed.schemes[0].name.slice().sort((a, b) => a.lang.localeCompare(b.lang))).toEqual([
+			{ text: 'Belegschaft', lang: 'de' },
+			{ text: 'Workforce', lang: 'en' }
+		]);
 	});
 });

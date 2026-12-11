@@ -46,6 +46,7 @@
 		type Concept,
 		type ConceptDraft,
 		type ConceptScheme,
+		type LangText,
 		type RelationKind,
 		type SchemeScope
 	} from '#lib/services/skos-concept.js';
@@ -352,7 +353,10 @@
 
 	/** Creates a scheme and resolves with its IRI; a failure reaches the form, which shows it beside the fields. */
 	async function addScheme(draft: { name: string; description: string }): Promise<string> {
-		const iri = await sparqlConnector.insertConceptScheme(core!, draft);
+		const iri = await sparqlConnector.insertConceptScheme(core!, {
+			name: draft.name.trim() ? [{ text: draft.name.trim(), lang: '' }] : [],
+			description: draft.description.trim() ? [{ text: draft.description.trim(), lang: '' }] : []
+		});
 		await load();
 		return iri;
 	}
@@ -454,6 +458,13 @@
 		);
 		await load();
 		return outcome;
+	}
+
+	async function saveLanguage(schemeIri: string, name: LangText[], description: LangText[]) {
+		if (!core) return;
+		await sparqlConnector.updateConceptSchemeName(core, schemeIri, name);
+		await sparqlConnector.updateConceptSchemeDescription(core, schemeIri, description);
+		await load();
 	}
 
 	async function saveMetadata(schemeIri: string, metadata: SchemeMetadata) {
@@ -653,6 +664,7 @@
 			{listState}
 			onStateChange={setListState}
 			onAdd={addScheme}
+			onSaveLanguage={saveLanguage}
 			onSaveScope={saveScope}
 			onSaveMetadata={saveMetadata}
 			onDelete={deleteScheme}

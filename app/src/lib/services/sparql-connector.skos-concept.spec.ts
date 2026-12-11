@@ -8,6 +8,10 @@ import {
 	CONCEPT_AUTHORITY_PREDICATE_IRI,
 	CONCEPT_STATUS_PREDICATE_IRI,
 	NAMESPACE_VOCABULARY_PREDICATE_IRI,
+	SCHEME_PURPOSE_PREDICATE_IRI,
+	SCHEME_DECISIONS_PREDICATE_IRI,
+	SCHEME_OUT_OF_SCOPE_PREDICATE_IRI,
+	SCHEME_STAKEHOLDERS_PREDICATE_IRI,
 	SKOS,
 	conceptIri,
 	conceptSchemeIri
@@ -83,41 +87,112 @@ describe('SparqlConnector — vocabulary namespace lookup (STORY-322)', () => {
 	});
 });
 
-describe('SparqlConnector — concept schemes (STORY-322)', () => {
+describe('SparqlConnector — concept schemes (STORY-322, language STORY-620)', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('insertConceptScheme writes a skos:ConceptScheme with escaped label to the vocab graph', async () => {
+	it('insertConceptScheme writes skos:prefLabel per language and rdfs:comment per language to the vocab graph', async () => {
 		const { fn, updates } = mockFetch();
 		vi.stubGlobal('fetch', fn);
-		const iri = await connector().insertConceptScheme(CORE, { name: 'Business "glossary"', description: 'Terms' });
+		const iri = await connector().insertConceptScheme(CORE, {
+			name: [{ text: 'Business "glossary"', lang: 'en' }, { text: 'Geschäftsglossar', lang: 'de' }],
+			description: [{ text: 'Terms', lang: 'en' }]
+		});
 		expect(iri).toBe(conceptSchemeIri('Business "glossary"', CORE));
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).toContain(`GRAPH <${VOCAB}>`);
 		expect(updates[0]).toContain(`<${iri}> a <${SKOS.ConceptScheme}>`);
-		expect(updates[0]).toContain('rdfs:label "Business \\"glossary\\""');
+		expect(updates[0]).toContain(`<${SKOS.prefLabel}> "Business \\"glossary\\""@en`);
+		expect(updates[0]).toContain(`<${SKOS.prefLabel}> "Geschäftsglossar"@de`);
+		expect(updates[0]).toContain('rdfs:comment "Terms"@en');
+		expect(updates[0]).not.toContain('rdfs:label');
 	});
 
 	it('insertConceptScheme refuses an existing scheme', async () => {
 		vi.stubGlobal('fetch', mockFetch({ exists: true }).fn);
-		await expect(connector().insertConceptScheme(CORE, { name: 'Glossary', description: '' })).rejects.toThrow(/already exists/);
+		await expect(
+			connector().insertConceptScheme(CORE, { name: [{ text: 'Glossary', lang: '' }], description: [] })
+		).rejects.toThrow(/already exists/);
 	});
 
-	it('fetchConceptSchemes reads iri, label and description in one query', async () => {
+	it('insertConceptScheme refuses an empty name and an invalid language tag', async () => {
+		vi.stubGlobal('fetch', mockFetch().fn);
+		await expect(connector().insertConceptScheme(CORE, { name: [], description: [] })).rejects.toThrow(/must not be empty/);
+		await expect(
+			connector().insertConceptScheme(CORE, { name: [{ text: 'Glossary', lang: '??' }], description: [] })
+		).rejects.toThrow(/Invalid language tag/);
+	});
+
+	it('fetchConceptSchemes reads skos:prefLabel (every language) and rdfs:comment in one query', async () => {
 		const { fn, queries } = mockFetch({
-			select: () => [{ s: { value: `${VOCAB}#GlossaryScheme` }, label: { value: 'Glossary' }, desc: { value: 'Terms' } }]
+			select: () => [
+				{ s: { value: `${VOCAB}#GlossaryScheme` }, p: { value: SKOS.prefLabel }, o: { value: 'Glossary', type: 'literal' }, lang: { value: 'en' } },
+				{ s: { value: `${VOCAB}#GlossaryScheme` }, p: { value: SKOS.prefLabel }, o: { value: 'Glossar', type: 'literal' }, lang: { value: 'de' } },
+				{ s: { value: `${VOCAB}#GlossaryScheme` }, p: { value: 'http://www.w3.org/2000/01/rdf-schema#comment' }, o: { value: 'Terms', type: 'literal' }, lang: { value: '' } }
+			]
 		});
 		vi.stubGlobal('fetch', fn);
 		expect(await connector().fetchConceptSchemes(CORE)).toEqual([
 			{
 				iri: `${VOCAB}#GlossaryScheme`,
-				name: 'Glossary',
-				description: 'Terms',
+				name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }],
+				description: [{ text: 'Terms', lang: '' }],
 				scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' },
 				metadata: { title: '', creator: '', publisher: '', rights: '', modified: '' }
 			}
 		]);
 		expect(queries).toHaveLength(1);
 		expect(queries[0]).toContain(`FROM <${VOCAB}>`);
+	});
+
+	it('fetchConceptSchemes falls back to a legacy rdfs:label (as a single untagged value) when no skos:prefLabel exists', async () => {
+		vi.stubGlobal('fetch', mockFetch({
+			select: () => [
+				{ s: { value: `${VOCAB}#Old` }, p: { value: 'http://www.w3.org/2000/01/rdf-schema#label' }, o: { value: 'Old scheme', type: 'literal' }, lang: { value: '' } }
+			]
+		}).fn);
+		const [s] = await connector().fetchConceptSchemes(CORE);
+		expect(s.name).toEqual([{ text: 'Old scheme', lang: '' }]);
+	});
+
+	it('fetchConceptSchemes prefers skos:prefLabel over a legacy rdfs:label when both are present', async () => {
+		vi.stubGlobal('fetch', mockFetch({
+			select: () => [
+				{ s: { value: `${VOCAB}#Both` }, p: { value: SKOS.prefLabel }, o: { value: 'New name', type: 'literal' }, lang: { value: 'en' } },
+				{ s: { value: `${VOCAB}#Both` }, p: { value: 'http://www.w3.org/2000/01/rdf-schema#label' }, o: { value: 'Legacy name', type: 'literal' }, lang: { value: '' } }
+			]
+		}).fn);
+		const [s] = await connector().fetchConceptSchemes(CORE);
+		expect(s.name).toEqual([{ text: 'New name', lang: 'en' }]);
+	});
+
+	it('updateConceptSchemeName replaces every skos:prefLabel in one request, leaving a legacy rdfs:label untouched', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		const scheme = `${VOCAB}#GlossaryScheme`;
+		await connector().updateConceptSchemeName(CORE, scheme, [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }]);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain(`DELETE WHERE { GRAPH <${VOCAB}> { <${scheme}> <${SKOS.prefLabel}> ?old`);
+		expect(updates[0]).toContain(`<${SKOS.prefLabel}> "Glossary"@en`);
+		expect(updates[0]).toContain(`<${SKOS.prefLabel}> "Glossar"@de`);
+		expect(updates[0]).not.toContain('rdfs:label');
+	});
+
+	it('updateConceptSchemeName refuses an unknown scheme and an invalid language tag', async () => {
+		const scheme = `${VOCAB}#Unknown`;
+		vi.stubGlobal('fetch', mockFetch({ exists: false }).fn);
+		await expect(connector().updateConceptSchemeName(CORE, scheme, [{ text: 'X', lang: '' }])).rejects.toThrow(/not found/i);
+		vi.stubGlobal('fetch', mockFetch({ exists: true }).fn);
+		await expect(connector().updateConceptSchemeName(CORE, scheme, [{ text: 'X', lang: '??' }])).rejects.toThrow(/Invalid language tag/);
+	});
+
+	it('updateConceptSchemeDescription replaces every rdfs:comment in one request', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		const scheme = `${VOCAB}#GlossaryScheme`;
+		await connector().updateConceptSchemeDescription(CORE, scheme, [{ text: 'Terms', lang: 'en' }]);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain(`DELETE WHERE { GRAPH <${VOCAB}> { <${scheme}> rdfs:comment ?old`);
+		expect(updates[0]).toContain('rdfs:comment "Terms"@en');
 	});
 });
 
@@ -128,14 +203,11 @@ describe('SparqlConnector — scheme scope record (STORY-323, book p. 22)', () =
 	it('fetchConceptSchemes reads the scope fields', async () => {
 		const { fn } = mockFetch({
 			select: () => [
-				{
-					s: { value: scheme },
-					label: { value: 'Glossary' },
-					purpose: { value: 'Shared business terms' },
-					decisions: { value: 'Which systems hold PII' },
-					outOfScope: { value: 'Product codes' },
-					stakeholders: { value: 'Data Office' }
-				}
+				{ s: { value: scheme }, p: { value: SKOS.prefLabel }, o: { value: 'Glossary' } },
+				{ s: { value: scheme }, p: { value: SCHEME_PURPOSE_PREDICATE_IRI }, o: { value: 'Shared business terms' } },
+				{ s: { value: scheme }, p: { value: SCHEME_DECISIONS_PREDICATE_IRI }, o: { value: 'Which systems hold PII' } },
+				{ s: { value: scheme }, p: { value: SCHEME_OUT_OF_SCOPE_PREDICATE_IRI }, o: { value: 'Product codes' } },
+				{ s: { value: scheme }, p: { value: SCHEME_STAKEHOLDERS_PREDICATE_IRI }, o: { value: 'Data Office' } }
 			]
 		});
 		vi.stubGlobal('fetch', fn);
@@ -182,9 +254,13 @@ describe('SparqlConnector — scheme metadata (STORY-408)', () => {
 	it('fetchConceptSchemes reads the dct: properties, and none means empty strings', async () => {
 		vi.stubGlobal('fetch', mockFetch({
 			select: () => [
-				{ s: { value: scheme }, label: { value: 'Glossary' }, dctTitle: { value: 'Business glossary' }, creator: { value: 'Ann' },
-				  publisher: { value: 'https://ex.org/o', type: 'uri' }, rights: { value: 'CC-BY' }, modified: { value: '2026-11-17T06:30:15Z' } },
-				{ s: { value: `${VOCAB}#Other` }, label: { value: 'Other' } }
+				{ s: { value: scheme }, p: { value: SKOS.prefLabel }, o: { value: 'Glossary' } },
+				{ s: { value: scheme }, p: { value: `${DC}title` }, o: { value: 'Business glossary' } },
+				{ s: { value: scheme }, p: { value: `${DC}creator` }, o: { value: 'Ann' } },
+				{ s: { value: scheme }, p: { value: `${DC}publisher` }, o: { value: 'https://ex.org/o', type: 'uri' } },
+				{ s: { value: scheme }, p: { value: `${DC}rights` }, o: { value: 'CC-BY' } },
+				{ s: { value: scheme }, p: { value: `${DC}modified` }, o: { value: '2026-11-17T06:30:15Z' } },
+				{ s: { value: `${VOCAB}#Other` }, p: { value: SKOS.prefLabel }, o: { value: 'Other' } }
 			]
 		}).fn);
 		const [a, b] = await connector().fetchConceptSchemes(CORE);
