@@ -29,7 +29,7 @@
 	let { isOpen, existing, coreBaseIri = DEFAULT_NAMESPACE_BASE_IRI, onApply, onClose }: Props = $props();
 
 	const COLUMN_CHOICES = ['ignore', 'scheme', 'iri', 'notation', 'prefLabel', 'definition', 'altLabel', 'hiddenLabel', 'broader', 'related'];
-	const TABS = ['New', 'Changed', 'Conflicting', 'Similar', 'Skipped'] as const;
+	const TABS = ['New', 'Changed', 'Conflicting', 'Similar', 'Skipped', 'Import Log'] as const;
 	type Tab = (typeof TABS)[number];
 
 	let step = $state<1 | 2 | 3>(1);
@@ -177,7 +177,7 @@
 			plan = buildImportPlan(parsed, existing);
 			entryDecisions = {};
 			sameAs = {};
-			tab = plan.counts.new ? 'New' : plan.counts.changed ? 'Changed' : plan.counts.conflicting ? 'Conflicting' : 'New';
+			tab = plan.errors.length > 0 ? 'Import Log' : plan.counts.new ? 'New' : plan.counts.changed ? 'Changed' : plan.counts.conflicting ? 'Conflicting' : 'New';
 			step = 2;
 		} catch (e) {
 			error = e instanceof ImportRefused || e instanceof Error ? e.message : 'The file could not be read.';
@@ -198,7 +198,15 @@
 	const writes = $derived(plan ? selectImportWrites(plan, existing, { entries: entryDecisions, sameAs: Object.fromEntries(Object.entries(sameAs).filter(([, v]) => v)) }, fileName) : null);
 	const nothingToWrite = $derived(!writes || writes.schemes.length + writes.concepts.length + writes.collections.length === 0);
 	const count = (t: Tab) =>
-		!plan ? 0 : t === 'Skipped' ? plan.skipped.length : t === 'Similar' ? plan.similar.length : plan.counts[t.toLowerCase() as 'new' | 'changed' | 'conflicting'];
+		!plan
+			? 0
+			: t === 'Import Log'
+				? plan.errors.length + plan.info.length
+				: t === 'Skipped'
+					? plan.skipped.length
+					: t === 'Similar'
+						? plan.similar.length
+						: plan.counts[t.toLowerCase() as 'new' | 'changed' | 'conflicting'];
 
 	async function apply() {
 		if (!writes) return;
@@ -350,7 +358,11 @@
 					{plan.counts.skipped} {plan.counts.skipped === 1 ? 'triple was' : 'triples were'} not imported (see Skipped).
 				</p>
 			{/if}
-			{#each plan.errors as issue (issue.message)}<p class="error" role="alert">{issue.message}</p>{/each}
+			{#if plan.errors.length > 0}
+				<p class="banner error" role="alert">
+					{plan.errors.length} {plan.errors.length === 1 ? 'issue' : 'issues'} found — see Import Log.
+				</p>
+			{/if}
 			<div role="tablist" class="tabs">
 				{#each TABS as t (t)}
 					<button type="button" role="tab" aria-selected={tab === t} onclick={() => (tab = t)}>{t} ({count(t)})</button>
@@ -392,13 +404,15 @@
 							</select>
 						</li>
 					{/each}
-				{:else}
+				{:else if tab === 'Skipped'}
 					{#each plan.skipped as s (s.predicate)}
 						<li><code>{localName(s.predicate)}</code> × {s.count}: <span class="hint">{s.reason}</span></li>
 					{/each}
+				{:else}
+					{#each plan.errors as issue (issue.message)}<li class="error" role="alert">{issue.message}</li>{/each}
+					{#each plan.info as issue (issue.message)}<li class="hint">{issue.message}</li>{/each}
 				{/if}
 			</ul>
-			{#each plan.info as issue (issue.message)}<p class="hint">{issue.message}</p>{/each}
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<div class="actions">
 				<button type="button" onclick={() => (step = 1)}>Back</button>
@@ -506,11 +520,13 @@
 
 	.tabs button {
 		padding: 0.4rem 0.8rem;
-		border: none;
-		border-bottom: 2px solid transparent;
+		border: 1px solid transparent;
+		border-bottom: none;
+		border-radius: 6px 6px 0 0;
 		background: transparent;
 		color: var(--color-text-muted);
 		font-size: 0.85rem;
+		cursor: pointer;
 	}
 
 	.tabs button:hover:not([aria-selected='true']) {
@@ -518,9 +534,10 @@
 	}
 
 	.tabs button[aria-selected='true'] {
+		border-color: var(--color-border);
+		background: var(--color-bg-secondary);
 		font-weight: 600;
 		color: var(--color-accent);
-		border-bottom: 2px solid var(--color-accent);
 	}
 
 	.entries {
@@ -530,7 +547,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
-		max-height: 18rem;
+		height: 18rem;
 		overflow: auto;
 	}
 

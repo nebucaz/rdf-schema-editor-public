@@ -12,10 +12,10 @@ const opts = { coreBaseIri: CORE, taxonomyName: 'IKT Taxonomie' };
 const empty: SkosVocabulary = { schemes: [], concepts: [], collections: [] };
 
 describe('parseHierarchyCsv (STORY-625)', () => {
-	it('resolves the worked example into exactly the hand-verified tree, 10 concepts and 1 scheme', () => {
+	it('resolves the worked example into exactly the hand-verified tree, 13 concepts and 1 scheme', () => {
 		const parsed = parseHierarchyCsv(TAXONOMY_EXAMPLE_ROWS, opts);
 		expect(parsed.schemes).toHaveLength(1);
-		expect(parsed.concepts).toHaveLength(10);
+		expect(parsed.concepts).toHaveLength(13);
 
 		const byName = new Map(parsed.concepts.map((c) => [conceptTitle(c), c]));
 		const parentNameOf = (name: string) => {
@@ -30,6 +30,12 @@ describe('parseHierarchyCsv (STORY-625)', () => {
 		expect(parentNameOf('Infrastruktur Plattform')).toBe('IKT');
 		expect(parentNameOf('Appliaktionsserver-Plattform')).toBe('Infrastruktur Plattform');
 		expect(parentNameOf('Clud-Plattform')).toBe('Infrastruktur Plattform');
+		// STORY-630: "Datenspeicherung-Plattform" (row 7, a dash) is the earliest-seen spelling, so it survives
+		// the duplicate-IRI collision with row 13's Group "Datenspeicherung Plattform" (a space); row 13's own
+		// children (Block Storage-Plattform, Datensicherungs-Plattform) land under the survivor's shared IRI.
+		expect(parentNameOf('Datenspeicherung-Plattform')).toBe('Infrastruktur Plattform');
+		expect(parentNameOf('Block Storage-Plattform')).toBe('Datenspeicherung-Plattform');
+		expect(parentNameOf('Datensicherungs-Plattform')).toBe('Datenspeicherung-Plattform');
 		expect(parentNameOf('Container Plattform')).toBe('Appliaktionsserver-Plattform');
 		expect(parentNameOf('Physischer Server-Plattform')).toBe('Appliaktionsserver-Plattform');
 		expect(parentNameOf('Virtualisierungs-Plattform')).toBe('Appliaktionsserver-Plattform');
@@ -98,16 +104,20 @@ describe('parseHierarchyCsv (STORY-625)', () => {
 	it('is a standard ParsedImport that buildImportPlan/selectImportWrites accept unchanged', () => {
 		const parsed = parseHierarchyCsv(TAXONOMY_EXAMPLE_ROWS, opts);
 		const plan = buildImportPlan(parsed, empty);
-		expect(plan.counts.new).toBe(11); // 10 concepts + 1 scheme
+		expect(plan.counts.new).toBe(14); // 13 concepts + 1 scheme
 		expect(plan.entries.every((e) => e.status === 'new')).toBe(true);
 	});
 
-	it('produces no errors or similar findings on the clean worked example, only the disambiguation-split info note', () => {
+	// STORY-630: the worked example is no longer "clean" by design -- the user added a Datenspeicherung
+	// Plattform/Datenspeicherung-Plattform space/dash typo pair as this story's regression fixture.
+	it('produces exactly the duplicate-iri error from the Datenspeicherung Plattform/-Plattform typo, the disambiguation-split info note, and no other errors or similar findings', () => {
 		const parsed = parseHierarchyCsv(TAXONOMY_EXAMPLE_ROWS, opts);
-		expect(parsed.errors).toEqual([]);
+		expect(parsed.errors).toEqual([expect.objectContaining({ code: 'duplicate-iri', row: 13 })]);
+		expect(parsed.errors[0].message).toMatch(/"Datenspeicherung Plattform"/);
+		expect(parsed.errors[0].message).toMatch(/"Datenspeicherung-Plattform"/);
 		expect(parsed.similar).toEqual([]);
 		expect(parsed.info).toEqual([
-			{ code: 'label-disambiguation-split', row: 10, message: 'Row 10: "Hypervisor (ESX)" is imported as "Hypervisor" with disambiguation "ESX" (a preferred label cannot contain parentheses)' }
+			{ code: 'label-disambiguation-split', row: 11, message: 'Row 11: "Hypervisor (ESX)" is imported as "Hypervisor" with disambiguation "ESX" (a preferred label cannot contain parentheses)' }
 		]);
 	});
 
@@ -208,5 +218,79 @@ describe('validation checks (STORY-626)', () => {
 		const parsed = parseHierarchyCsv(rows, opts);
 		const missing = parsed.errors.find((e) => e.code === 'missing-definition' && e.message.includes('G1'));
 		expect(missing!.row).toBe(2);
+	});
+});
+
+describe('duplicate-IRI guard (STORY-630)', () => {
+	it('flags two differently-typed names that mint the same IRI, naming both strings, both rows and the shared IRI', () => {
+		const rows = [
+			['Group', 'Term', 'Definition'],
+			['Root', '', 'root def'],
+			['', 'Datenspeicherung Plattform', 'd1'],
+			['', 'Datenspeicherung-Plattform', 'd2']
+		];
+		const parsed = parseHierarchyCsv(rows, opts);
+		const dup = parsed.errors.find((e) => e.code === 'duplicate-iri');
+		expect(dup).toBeTruthy();
+		expect(dup!.row).toBe(4);
+		expect(dup!.iri).toBe(ci('Datenspeicherung Plattform'));
+		expect(dup!.message).toMatch(/"Datenspeicherung-Plattform"/);
+		expect(dup!.message).toMatch(/"Datenspeicherung Plattform"/);
+		expect(dup!.message).toMatch(/row 3/);
+	});
+
+	it('excludes the losing name from concepts, keeping only the earliest-seen survivor', () => {
+		const rows = [
+			['Group', 'Term', 'Definition'],
+			['Root', '', 'root def'],
+			['', 'Datenspeicherung Plattform', 'd1'],
+			['', 'Datenspeicherung-Plattform', 'd2']
+		];
+		const parsed = parseHierarchyCsv(rows, opts);
+		const names = parsed.concepts.map((c) => c.prefLabels[0].text);
+		expect(names).toEqual(['Root', 'Datenspeicherung Plattform']);
+		expect(parsed.concepts).toHaveLength(2);
+	});
+
+	it('does not also report the collision as a near-duplicate "similar" entry', () => {
+		const rows = [
+			['Group', 'Term', 'Definition'],
+			['Root', '', 'root def'],
+			['', 'Datenspeicherung Plattform', 'd1'],
+			['', 'Datenspeicherung-Plattform', 'd2']
+		];
+		const parsed = parseHierarchyCsv(rows, opts);
+		expect(parsed.similar).toEqual([]);
+	});
+
+	it('does not flag two names that are genuinely different after normalisation', () => {
+		const rows = [
+			['Group', 'Term', 'Definition'],
+			['Root', '', 'root def'],
+			['', 'Backup System', 'd1'],
+			['', 'Recovery System', 'd2']
+		];
+		const parsed = parseHierarchyCsv(rows, opts);
+		expect(parsed.errors.filter((e) => e.code === 'duplicate-iri')).toEqual([]);
+		expect(parsed.concepts).toHaveLength(3);
+	});
+
+	it('resolves a child of the excluded (losing) name to the surviving concept\'s IRI instead of a dangling parent', () => {
+		const rows = [
+			['Group', 'Term', 'Definition'],
+			['Root', '', 'root def'],
+			['', 'Datenspeicherung Plattform', 'd1'],
+			['Datenspeicherung-Plattform', 'Child A', 'childA def'],
+			['', 'Child B', 'childB def']
+		];
+		const parsed = parseHierarchyCsv(rows, opts);
+		expect(parsed.errors.some((e) => e.code === 'duplicate-iri')).toBe(true);
+		const byName = new Map(parsed.concepts.map((c) => [c.prefLabels[0].text, c]));
+		const survivor = byName.get('Datenspeicherung Plattform')!;
+		expect(byName.get('Child A')!.broader).toEqual([survivor.iri]);
+		expect(byName.get('Child B')!.broader).toEqual([survivor.iri]);
+		const plan = buildImportPlan(parsed, empty);
+		const iris = plan.entries.map((e) => e.iri);
+		expect(new Set(iris).size).toBe(iris.length); // no two entries share an IRI -- the original crash's precondition
 	});
 });

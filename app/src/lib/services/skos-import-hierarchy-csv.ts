@@ -99,10 +99,15 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 
 	const names = new Set<string>();
 	const firstRowOf = new Map<string, number>();
-	const noteName = (name: string, row: number) => {
+	/** The cell kind `name` was first seen in, e.g. for the duplicate-IRI message's "first seen as Group in row N". */
+	const firstRoleOf = new Map<string, 'Group' | 'Term'>();
+	const noteName = (name: string, row: number, role: 'Group' | 'Term') => {
 		if (!name) return;
 		names.add(name);
-		if (!firstRowOf.has(name)) firstRowOf.set(name, row);
+		if (!firstRowOf.has(name)) {
+			firstRowOf.set(name, row);
+			firstRoleOf.set(name, role);
+		}
 	};
 	const parentOf = new Map<string, string>();
 	const definitionOf = new Map<string, string>();
@@ -110,8 +115,8 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 	const termOccurrences = new Map<string, { group: string; row: number }[]>();
 
 	for (const r of resolved) {
-		noteName(r.group, r.row);
-		noteName(r.term, r.row);
+		noteName(r.group, r.row, 'Group');
+		noteName(r.term, r.row, 'Term');
 		if (r.term) {
 			if (r.term === r.group) {
 				errors.push({ code: 'self-reference', row: r.row, message: `Row ${r.row}: "${r.term}" is its own group` });
@@ -153,12 +158,6 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 		path.forEach((n) => determined.add(n));
 	}
 
-	for (const name of names) {
-		if (!definitionOf.get(name)?.trim()) {
-			errors.push({ code: 'missing-definition', row: firstRowOf.get(name), message: `Row ${firstRowOf.get(name)}: "${name}" has no definition` });
-		}
-	}
-
 	if (names.size > cap.maxConcepts) throw new ImportRefused(`The file has more than ${cap.maxConcepts} concepts`);
 
 	const schemeIri = conceptSchemeIri(options.taxonomyName, options.coreBaseIri);
@@ -169,7 +168,46 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 			return [name, conceptIri(label, disambiguation, options.coreBaseIri)];
 		})
 	);
+
+	// Same-IRI collisions within this one file (e.g. "Datenspeicherung Plattform" vs. "Datenspeicherung-Plattform":
+	// `pascalCase`'s word-splitter treats both the space and the dash as separators, so two differently-typed
+	// names mint the identical concept IRI). Mirrors the flat CSV importer's `duplicate-iri` check
+	// (`skos-import-csv.ts`): the earliest-seen name survives and is the only one to reach `concepts`; every
+	// later name sharing its IRI is reported instead of silently guessing which spelling is canonical, naming
+	// both names, both rows and the shared IRI so the user can fix the typo at its source.
+	const namesByIri = new Map<string, string[]>();
 	for (const name of names) {
+		const iri = iriOf.get(name)!;
+		(namesByIri.get(iri) ?? namesByIri.set(iri, []).get(iri)!).push(name);
+	}
+	const loserNames = new Set<string>();
+	for (const group of namesByIri.values()) {
+		if (group.length < 2) continue;
+		const [survivor, ...losers] = [...group].sort((a, b) => firstRowOf.get(a)! - firstRowOf.get(b)!);
+		const survivorRow = firstRowOf.get(survivor)!;
+		const survivorRole = firstRoleOf.get(survivor);
+		for (const loser of losers) {
+			loserNames.add(loser);
+			const loserRow = firstRowOf.get(loser)!;
+			const loserRole = firstRoleOf.get(loser);
+			const iri = iriOf.get(loser)!;
+			errors.push({
+				code: 'duplicate-iri',
+				row: loserRow,
+				iri,
+				message: `Row ${loserRow}: "${loser}" (${loserRole}) mints the same IRI (${iri}) as "${survivor}" (${survivorRole}, first seen in row ${survivorRow}) -- check for a typo (e.g. a missing or extra dash)`
+			});
+		}
+	}
+	/** Every name that actually reaches `concepts`: `names` minus the duplicate-IRI losers excluded above. */
+	const canonicalNames = [...names].filter((name) => !loserNames.has(name));
+
+	for (const name of canonicalNames) {
+		if (!definitionOf.get(name)?.trim()) {
+			errors.push({ code: 'missing-definition', row: firstRowOf.get(name), message: `Row ${firstRowOf.get(name)}: "${name}" has no definition` });
+		}
+	}
+	for (const name of canonicalNames) {
 		const { label, disambiguation } = splitOf.get(name)!;
 		if (disambiguation) {
 			info.push({
@@ -180,7 +218,7 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 		}
 	}
 
-	const concepts: ImportedConcept[] = [...names].map((name) => {
+	const concepts: ImportedConcept[] = canonicalNames.map((name) => {
 		const parent = parentOf.get(name);
 		const { label, disambiguation } = splitOf.get(name)!;
 		return {
@@ -217,8 +255,8 @@ export function parseHierarchyCsv(rows: string[][], options: HierarchyCsvOptions
 	// against the other names of this file instead. Deduplicated so a pair is reported only once.
 	const similar: SimilarEntry[] = [];
 	const seenPairs = new Set<string>();
-	for (const name of names) {
-		const others = [...names].filter((n) => n !== name).map((n) => ({ iri: iriOf.get(n)!, prefLabels: [{ text: n, lang: '' }], altLabels: [] }));
+	for (const name of canonicalNames) {
+		const others = canonicalNames.filter((n) => n !== name).map((n) => ({ iri: iriOf.get(n)!, prefLabels: [{ text: n, lang: '' }], altLabels: [] }));
 		for (const m of findSimilarConcepts(name, others)) {
 			const key = [iriOf.get(name)!, m.iri].sort().join('|');
 			if (seenPairs.has(key)) continue;

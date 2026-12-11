@@ -225,13 +225,32 @@ describe('Hierarchical import dialog UI (STORY-628)', () => {
 		expect(await screen.findByRole('alert')).toHaveTextContent('Give the new scheme a name');
 	});
 
-	it('shows all 10 concepts as New alongside the one new scheme', async () => {
+	it('shows all 13 concepts as New alongside the one new scheme', async () => {
 		setup({ existing: { schemes: [], concepts: [], collections: [] } });
 		await pickXlsx();
 		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
 		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
-		expect(await screen.findByRole('tab', { name: 'New (11)' })).toBeTruthy();
+		expect(await screen.findByRole('tab', { name: 'New (14)' })).toBeTruthy();
+	});
+
+	// STORY-630 regression: the real example now contains a Datenspeicherung Plattform/Datenspeicherung-Plattform
+	// space/dash typo that mints the same concept IRI twice. Before the fix, two plan entries sharing that IRI
+	// crashed this keyed {#each} with Svelte's each_key_duplicate; this confirms Preview instead renders cleanly
+	// with the duplicate-iri error in the existing error banner.
+	it('shows the duplicate-iri error for the Datenspeicherung Plattform/-Plattform typo in Preview instead of crashing', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await pickXlsx();
+		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		// STORY-631: errors now live in the Import Log tab, which is also the default tab whenever there are
+		// errors -- assert the tab itself is selected, not just that the text is somewhere in the document.
+		expect(await screen.findByRole('tab', { name: /^Import Log/, selected: true })).toBeTruthy();
+		const alert = await screen.findByText(/mints the same IRI/);
+		expect(alert).toBeTruthy();
+		expect(alert.textContent).toMatch(/"Datenspeicherung Plattform"/);
+		expect(alert.textContent).toMatch(/"Datenspeicherung-Plattform"/);
+		expect(await screen.findByRole('tab', { name: 'New (14)' })).toBeTruthy();
 	});
 
 	it('tags every concept and the new scheme with the chosen import language', async () => {
@@ -256,7 +275,7 @@ describe('Hierarchical import dialog UI (STORY-628)', () => {
 		expect(await screen.findByText(/is imported as "Hypervisor" with disambiguation "ESX"/)).toBeTruthy();
 	});
 
-	it('applies the import writing one scheme and all 10 concepts, with the parenthesised name split into a label and disambiguation', async () => {
+	it('applies the import writing one scheme and all 13 concepts, with the parenthesised name split into a label and disambiguation', async () => {
 		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
 		await pickXlsx();
 		await fireEvent.input(screen.getByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
@@ -265,7 +284,7 @@ describe('Hierarchical import dialog UI (STORY-628)', () => {
 		await waitFor(() => expect(onApply).toHaveBeenCalled());
 		const w = onApply.mock.calls[0][0];
 		expect(w.schemes).toHaveLength(1);
-		expect(w.concepts).toHaveLength(10);
+		expect(w.concepts).toHaveLength(13);
 		expect(w.rejected).toHaveLength(0);
 		const hypervisor = w.concepts.find((c: { draft: { disambiguation: string } }) => c.draft.disambiguation === 'ESX');
 		expect(hypervisor?.draft.prefLabels).toEqual([{ text: 'Hypervisor', lang: '' }]);
@@ -292,6 +311,88 @@ describe('Hierarchical import dialog UI (STORY-628)', () => {
 		expect(screen.queryByLabelText('Import language')).toBeNull();
 		await fireEvent.change(screen.getByLabelText('Scheme for every concept'), { target: { value: '__new__' } });
 		expect((screen.getByLabelText('New scheme name') as HTMLInputElement).value).toBe('');
+	});
+});
+
+describe('Import Log tab (STORY-631)', () => {
+	// One missing-definition error (IKT never gets its own definition) and one disambiguation-split info
+	// note (Hypervisor (ESX) has a definition, so only the parenthesised-name split fires) -- deliberately
+	// minimal and isolated so the Import Log tab's count/content can be asserted precisely.
+	const MIXED_CSV = 'Group,Term,Definition\r\nIKT,,\r\n,Hypervisor (ESX),Ein Hypervisor\r\n';
+	const previewMixedCsv = async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('taxonomy.csv', MIXED_CSV)] } });
+		await screen.findByText(/Hierarchical \(Group\/Term\)/);
+		await fireEvent.input(await screen.findByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+	};
+
+	it('shows a combined errors+info count on the Import Log tab', async () => {
+		await previewMixedCsv();
+		expect(await screen.findByRole('tab', { name: 'Import Log (2)' })).toBeTruthy();
+	});
+
+	it('defaults to the Import Log tab when there are errors, showing the error and the info note together', async () => {
+		await previewMixedCsv();
+		expect(await screen.findByRole('tab', { name: 'Import Log (2)', selected: true })).toBeTruthy();
+		const issue = await screen.findByText(/has no definition/);
+		expect(issue.closest('ul.entries')).toBeTruthy();
+		const info = screen.getByText(/is imported as "Hypervisor" with disambiguation/);
+		expect(info.closest('ul.entries')).toBeTruthy();
+	});
+
+	it('shows an always-visible summary pointing at Import Log without needing to click any tab', async () => {
+		await previewMixedCsv();
+		expect(await screen.findByText(/1 issue found — see Import Log/)).toBeTruthy();
+	});
+
+	it('does not show the error or info text on the New tab', async () => {
+		await previewMixedCsv();
+		await fireEvent.click(await screen.findByRole('tab', { name: /^New/ }));
+		expect(screen.queryByText(/has no definition/)).toBeNull();
+		expect(screen.queryByText(/is imported as "Hypervisor"/)).toBeNull();
+	});
+
+	it('defaults to the New tab, unchanged, when there are no errors', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		const cleanCsv = 'Group,Term,Definition\r\nIKT,,IKT Beschreibt\r\n,Betriebsnahe Software,def\r\n';
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('taxonomy.csv', cleanCsv)] } });
+		await screen.findByText(/Hierarchical \(Group\/Term\)/);
+		await fireEvent.input(await screen.findByLabelText('New scheme name'), { target: { value: 'IKT Taxonomie' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('tab', { name: /^New/, selected: true })).toBeTruthy();
+	});
+
+	// Resolved via path.join rather than `new URL('./ImportVocabularyModal.svelte', import.meta.url)`: that
+	// two-argument literal pattern is statically rewritten by Vite's asset-URL handling because this exact
+	// file is already in the module graph (it's the component under test), which turns it into a non-file
+	// URL and makes fileURLToPath throw.
+	const componentSource = () => readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ImportVocabularyModal.svelte'), 'utf8');
+
+	it('styles tabs as bordered, panel-attached tabs instead of a plain underline, matching VocabularyTabs/OntologyTabs', () => {
+		const source = componentSource();
+		const buttonBlock = source.match(/\.tabs button \{[^}]*\}/)?.[0] ?? '';
+		expect(buttonBlock).toMatch(/border-radius:\s*6px 6px 0 0/);
+		const activeBlock = source.match(/\.tabs button\[aria-selected='true'\] \{[^}]*\}/)?.[0] ?? '';
+		expect(activeBlock).toMatch(/background:\s*var\(--color-bg-secondary\)/);
+		expect(activeBlock).toMatch(/border-color:\s*var\(--color-border\)/);
+	});
+
+	it('keeps the entries panel a fixed height so switching to an empty tab does not collapse the modal', () => {
+		const source = componentSource();
+		const entriesBlock = source.match(/\.entries \{[^}]*\}/)?.[0] ?? '';
+		expect(entriesBlock).toMatch(/height:\s*18rem/);
+		expect(entriesBlock).not.toMatch(/max-height/);
+		expect(entriesBlock).toMatch(/overflow:\s*auto/);
+	});
+
+	it('leaves the Skipped tab/banner behavior unchanged', async () => {
+		const { onApply } = setup();
+		await choose('terms.ttl', TTL);
+		expect(await screen.findByText(/1 triple was not imported/)).toBeTruthy();
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Skipped (1)' }));
+		expect(screen.getByText(/Not SKOS/)).toBeTruthy();
+		expect(onApply).not.toHaveBeenCalled();
 	});
 });
 
