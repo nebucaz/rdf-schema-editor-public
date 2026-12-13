@@ -60,11 +60,13 @@ type Vocabulary struct {
 	Concepts []Concept
 }
 
-// Filter narrows and pages a concept listing. The zero value lists the first page of everything.
+// Filter narrows and pages a concept listing. The zero value lists the first page of everything,
+// aggregated across every vocab namespace.
 type Filter struct {
 	SchemeID      string
 	Lang          string
 	ModifiedSince string
+	Namespace     string
 	Page          int
 	PageSize      int
 }

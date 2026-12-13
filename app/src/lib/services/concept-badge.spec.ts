@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { showNoConceptBadge } from './concept-badge';
+import { showNoConceptBadge, hasVocabularyNamespace } from './concept-badge';
 
 describe('showNoConceptBadge (STORY-325)', () => {
 	const base = { enabled: true, vocabularyExists: true, definedByConcept: '' };
@@ -19,5 +19,19 @@ describe('showNoConceptBadge (STORY-325)', () => {
 
 	it('is off when no namespace is marked as the vocabulary namespace', () => {
 		expect(showNoConceptBadge({ ...base, vocabularyExists: false })).toBe(false);
+	});
+});
+
+describe('hasVocabularyNamespace (STORY-643)', () => {
+	it('is false when no namespace is flagged', () => {
+		expect(hasVocabularyNamespace([{ vocabulary: false }, { vocabulary: false }])).toBe(false);
+	});
+
+	it('is true when exactly one namespace is flagged', () => {
+		expect(hasVocabularyNamespace([{ vocabulary: true }, { vocabulary: false }])).toBe(true);
+	});
+
+	it('is true when two or more namespaces are flagged, not only when exactly one is', () => {
+		expect(hasVocabularyNamespace([{ vocabulary: true }, { vocabulary: true }])).toBe(true);
 	});
 });

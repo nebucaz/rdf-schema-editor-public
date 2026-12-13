@@ -25,6 +25,8 @@
 	import VocabularySchemesTab from '#lib/components/VocabularySchemesTab.svelte';
 	import VocabularyTabs from '#lib/components/VocabularyTabs.svelte';
 	import VocabularyNamespacePicker from '#lib/components/VocabularyNamespacePicker.svelte';
+	import VocabularyNamespaceSwitcher from '#lib/components/VocabularyNamespaceSwitcher.svelte';
+	import { resolveActiveNamespace, withNamespaceParam } from '#lib/services/namespace-switcher-url.js';
 	import { planBackfillWrites, proposeBackfill, type BackfillProposal, type BackfillRow } from '#lib/services/concept-backfill.js';
 	import { changeKindForConceptEdit, conceptChangeSummary, conceptHistory, relationEntry, type ChangeLogEntryInput, type HistoryNote } from '#lib/services/change-log.js';
 	import { fetchChangeLog } from '#lib/services/changelog-client.js';
@@ -35,7 +37,7 @@
 	import type { CollectionDraft, SkosCollection } from '#lib/services/skos-collection.js';
 	import { applyImport, type ImportWrites } from '#lib/services/skos-import-apply.js';
 	import type { SkosVocabulary } from '#lib/services/skos-export.js';
-	import { buildExportFiles, type ExportSettings } from '#lib/services/skos-export-actions.js';
+	import { runVocabularyExport, type ExportSettings } from '#lib/services/skos-export-actions.js';
 	import { downloadFile } from '#lib/utils/download.js';
 	import { runVocabularyGates } from '#lib/services/gates/vocabulary.js';
 	import {
@@ -50,8 +52,8 @@
 		type RelationKind,
 		type SchemeScope
 	} from '#lib/services/skos-concept.js';
-	import { sparqlConnector, type FetchedExternalVocabulary } from '#lib/services/sparql-connector.js';
-	import { addAlternativeToConcept, deprecateConcept, loadAllConcepts } from '#lib/services/vocabulary-actions.js';
+	import { sparqlConnector, type FetchedExternalVocabulary, type FetchedNamespace } from '#lib/services/sparql-connector.js';
+	import { addAlternativeToConcept, deprecateConcept, loadAllConcepts, loadAllConceptsAcrossNamespaces } from '#lib/services/vocabulary-actions.js';
 	import { listStateHref, parseListUrlState, patchListState, type ListUrlState, type VocabularyTab } from '#lib/services/list-url-state.js';
 	import { stripBase } from '#lib/utils/urls.js';
 	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
@@ -88,7 +90,13 @@
 
 	/** `undefined` while loading, `null` when no namespace is marked yet. */
 	let core = $state<string | null | undefined>(undefined);
+	/** Every namespace marked `rse:vocabularyNamespace true` (STORY-634), for the switcher. */
+	let vocabNamespaces = $state<FetchedNamespace[]>([]);
 	let concepts = $state<Concept[]>([]);
+	/** `concepts` plus every other vocab namespace's own concepts (STORY-637) — for the relation picker only,
+	 *  which must offer a `related`/mapping target from outside the active namespace too. Gates, the
+	 *  neighbourhood graph and everything else below keep using `concepts` (active namespace only). */
+	let relationCandidates = $state<Concept[]>([]);
 	let schemes = $state<ConceptScheme[]>([]);
 	let externals = $state<FetchedExternalVocabulary[]>([]);
 	let collections = $state<SkosCollection[]>([]);
@@ -122,21 +130,37 @@
 
 	let businessUnits = $state<BusinessUnit[]>([]);
 
-	async function load() {
+	/** Every concept of the *active* namespace only (STORY-634) — calling `loadAllConcepts(sparqlConnector)`
+	 *  directly would instead discover and read the first marked namespace globally, which silently drifts
+	 *  from `core` once the switcher is on anything but the first namespace. Every call site below must go
+	 *  through this, not the bare connector, once more than one namespace can be active. */
+	const loadActiveConcepts = () =>
+		loadAllConcepts(
+			{ fetchVocabularyNamespaces: async () => (core ? [core] : []), fetchConcepts: (c, o) => sparqlConnector.fetchConcepts(c, o) },
+			CONTEXT_PAGE_SIZE,
+			CONTEXT_MAX_PAGES
+		);
+
+	/** Every concept of `baseIri`, whichever namespace that is (STORY-639/640) — unlike `loadActiveConcepts`,
+	 *  not tied to `core`, so the import/export destination can differ from the page's active namespace. */
+	const loadConceptsFor = (baseIri: string) =>
+		loadAllConceptsAcrossNamespaces((c, o) => sparqlConnector.fetchConcepts(c, o), [baseIri], CONTEXT_PAGE_SIZE, CONTEXT_MAX_PAGES);
+
+	/** Loads the vocab-namespace list and the active one's concepts/schemes/collections. `targetCore`
+	 *  overrides the `?ns=` URL param — the switcher's own selection, read before `goto()` resolves it. */
+	async function load(targetCore?: string) {
 		error = null;
 		try {
 			await namespaceStore.refresh();
-			core = await sparqlConnector.fetchVocabularyNamespace();
+			vocabNamespaces = namespaceStore.namespaces.filter((n) => n.vocabulary);
+			const requested = targetCore ?? page.url.searchParams.get('ns');
+			core = resolveActiveNamespace(requested, vocabNamespaces.map((n) => n.baseIri));
 			// Best effort: a failed backfill must not keep the page from loading.
 			if (core) await sparqlConnector.ensureHasTopConcept(core).catch(() => {});
 			if (!core) return;
 			const [loadedSchemes, loadedConcepts, loadedExternals, loadedCollections] = await Promise.all([
 				sparqlConnector.fetchConceptSchemes(core),
-				loadAllConcepts(
-					{ fetchVocabularyNamespace: async () => core ?? null, fetchConcepts: (c, o) => sparqlConnector.fetchConcepts(c, o) },
-					CONTEXT_PAGE_SIZE,
-					CONTEXT_MAX_PAGES
-				),
+				loadActiveConcepts(),
 				sparqlConnector.fetchExternalVocabularies(),
 				sparqlConnector.fetchCollections(core)
 			]);
@@ -146,6 +170,12 @@
 			schemes = loadedSchemes;
 			externals = loadedExternals;
 			concepts = loadedConcepts ?? [];
+			// Best effort: the picker still works with only the active namespace's concepts if this fails.
+			const otherVocabBases = vocabNamespaces.map((n) => n.baseIri).filter((b) => b !== core);
+			const otherConcepts = otherVocabBases.length
+				? await loadAllConceptsAcrossNamespaces((c, o) => sparqlConnector.fetchConcepts(c, o), otherVocabBases, CONTEXT_PAGE_SIZE, CONTEXT_MAX_PAGES).catch(() => [])
+				: [];
+			relationCandidates = [...concepts, ...otherConcepts];
 			reloadKey++;
 			// A link from the Model checks: `/vocabulary?concept=<iri>`.
 			const wanted = page.url.searchParams.get('concept');
@@ -188,6 +218,18 @@
 	async function markNamespace(baseIri: string) {
 		await sparqlConnector.updateNamespaceVocabulary(baseIri, true);
 		await load();
+	}
+
+	/** Switches the active vocab namespace (STORY-634): reloads this namespace's own concepts/schemes/
+	 *  collections and reflects the choice in `?ns=`. Stale filters from the previous namespace (a scheme,
+	 *  search text or status that may not even exist here) are cleared; the open tab is kept. */
+	function switchNamespace(baseIri: string) {
+		if (baseIri === core) return;
+		selectedIri = null;
+		const nextListState = patchListState(listState, { scheme: '', q: '', status: '' });
+		const params = withNamespaceParam(page.url.searchParams, baseIri, vocabNamespaces[0]?.baseIri ?? null);
+		void goto(listStateHref(stripBase(page.url.pathname), params, nextListState), { replace: true, reset: false });
+		void load(baseIri);
 	}
 
 	async function save(draft: ConceptDraft) {
@@ -331,7 +373,7 @@
 		await act(async () => {
 			const [schema, allConcepts] = await Promise.all([
 				schemaStore.ensureLoaded('schema'),
-				loadAllConcepts(sparqlConnector)
+				loadActiveConcepts()
 			]);
 			backfill = { proposals: proposeBackfill(schema.classes, allConcepts ?? [], core!), concepts: allConcepts ?? [] };
 		});
@@ -348,7 +390,7 @@
 		// One refresh for the whole batch.
 		schemaStore.invalidate();
 		await load();
-		backfill = { ...backfill, concepts: (await loadAllConcepts(sparqlConnector)) ?? [] };
+		backfill = { ...backfill, concepts: (await loadActiveConcepts()) ?? [] };
 	}
 
 	/** Creates a scheme and resolves with its IRI; a failure reaches the form, which shows it beside the fields. */
@@ -418,19 +460,25 @@
 		return result;
 	}
 
-	/** Reads everything the export needs (all concepts, class links) and hands the files to the browser. Writes nothing. */
+	/** Reads everything the export needs for `settings.namespaceBaseIri` (STORY-640) and hands the files to
+	 *  the browser. Writes nothing. */
 	async function runExport(settings: ExportSettings) {
 		exporting = false;
 		error = null;
 		try {
-			const all = (await loadAllConcepts(sparqlConnector)) ?? [];
-			const schema = settings.classExactMatch ? await schemaStore.ensureLoaded('schema') : null;
-			const classLinks = (schema?.classes ?? [])
-				.filter((c) => c.definedByConcept)
-				.map((c) => ({ classIri: c.iri, conceptIri: c.definedByConcept! }));
-			for (const file of buildExportFiles({ schemes, concepts: all, collections, classLinks }, settings)) {
-				downloadFile(file.name, file.content, file.mime);
-			}
+			const files = await runVocabularyExport(
+				{
+					fetchConceptSchemes: (b) => sparqlConnector.fetchConceptSchemes(b),
+					fetchConcepts: (b) => loadConceptsFor(b),
+					fetchCollections: (b) => sparqlConnector.fetchCollections(b),
+					fetchClassLinks: async () => {
+						const schema = await schemaStore.ensureLoaded('schema');
+						return (schema?.classes ?? []).filter((c) => c.definedByConcept).map((c) => ({ classIri: c.iri, conceptIri: c.definedByConcept! }));
+					}
+				},
+				settings
+			);
+			for (const file of files) downloadFile(file.name, file.content, file.mime);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'The export failed';
 		}
@@ -440,20 +488,36 @@
 		if (!core) return;
 		error = null;
 		try {
-			importing = { schemes, concepts: (await loadAllConcepts(sparqlConnector)) ?? [], collections };
+			importing = { schemes, concepts: (await loadActiveConcepts()) ?? [], collections };
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'The vocabulary could not be read';
 		}
 	}
 
-	async function runImport(writes: ImportWrites) {
+	/** Loads `baseIri`'s own vocabulary (STORY-639) — the active namespace's is already in page state, so
+	 *  this is only a fresh fetch when the import wizard's destination differs from `core`. */
+	async function loadNamespaceVocabulary(baseIri: string): Promise<SkosVocabulary> {
+		if (baseIri === core) return { schemes, concepts, collections };
+		const [nsSchemes, nsConcepts, nsCollections] = await Promise.all([
+			sparqlConnector.fetchConceptSchemes(baseIri),
+			loadConceptsFor(baseIri),
+			sparqlConnector.fetchCollections(baseIri)
+		]);
+		return { schemes: nsSchemes, concepts: nsConcepts, collections: nsCollections };
+	}
+
+	async function markVocabularyNamespace(baseIri: string): Promise<void> {
+		await sparqlConnector.updateNamespaceVocabulary(baseIri, true);
+	}
+
+	async function runImport(writes: ImportWrites, namespaceBaseIri: string) {
 		const outcome = await applyImport(
 			{
 				applyImportPlan: (base, w) => sparqlConnector.applyImportPlan(base, w),
 				recordChange,
-				loadConcepts: async () => (await loadAllConcepts(sparqlConnector)) ?? []
+				loadConcepts: () => loadConceptsFor(namespaceBaseIri)
 			},
-			core!,
+			namespaceBaseIri,
 			writes
 		);
 		await load();
@@ -493,6 +557,7 @@
 		<h1>Vocabulary</h1>
 		{#if core}
 			<span class="header-actions">
+				<VocabularyNamespaceSwitcher namespaces={vocabNamespaces} active={core} onSelect={switchNamespace} />
 				<CopyLinkButton path="/review/glossary" label="Copy link to the read-only glossary" />
 				<button type="button" onclick={openImport} data-testid="import-vocabulary">Import</button>
 				<button type="button" onclick={() => (exporting = true)} data-testid="export-vocabulary">Export</button>
@@ -602,7 +667,7 @@
 						</ul>
 					{/if}
 					<ConceptNeighborhood {concepts} iri={selected.iri} onSelect={selectNeighbour} {schemes} onSelectScheme={openScheme} />
-					<ConceptRelations concept={selected} {concepts} {externals} onAdd={addRelation} onRemove={removeRelation} bind:rationale={relationRationale} />
+					<ConceptRelations concept={selected} concepts={relationCandidates} {externals} namespaces={vocabNamespaces} onAdd={addRelation} onRemove={removeRelation} bind:rationale={relationRationale} />
 					<div class="actions">
 						<button type="button" onclick={() => (editing = selected)}>Edit</button>
 						{#if selected.status === 'approved' || selected.status === 'active'}
@@ -674,10 +739,20 @@
 </div>
 
 {#if importing}
-	<ImportVocabularyModal isOpen existing={importing} coreBaseIri={core ?? undefined} onApply={runImport} onClose={() => (importing = null)} />
+	<ImportVocabularyModal
+		isOpen
+		existing={importing}
+		coreBaseIri={core ?? undefined}
+		{vocabNamespaces}
+		otherNamespaces={namespaceStore.namespaces.filter((n) => !n.vocabulary)}
+		onSelectNamespace={loadNamespaceVocabulary}
+		onMarkVocabulary={markVocabularyNamespace}
+		onApply={runImport}
+		onClose={() => (importing = null)}
+	/>
 {/if}
 
-<ExportVocabularyModal isOpen={exporting} {schemes} onExport={runExport} onClose={() => (exporting = false)} />
+<ExportVocabularyModal isOpen={exporting} {schemes} namespaceBaseIri={core ?? ''} onExport={runExport} onClose={() => (exporting = false)} />
 
 <Modal
 	isOpen={editing !== null}

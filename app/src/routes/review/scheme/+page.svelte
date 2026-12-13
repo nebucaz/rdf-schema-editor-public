@@ -7,30 +7,38 @@
 	import SchemePrintView from '#lib/components/SchemePrintView.svelte';
 	import { reviewConceptUrl } from '#lib/services/review-links.js';
 	import { resolveScheme } from '#lib/services/scheme-id.js';
+	import { scopeToRequestedNamespace } from '#lib/services/namespace-switcher-url.js';
 	import type { SkosCollection } from '#lib/services/skos-collection.js';
 	import { schemeDisplayName, type Concept, type ConceptScheme } from '#lib/services/skos-concept.js';
 	import { sparqlConnector } from '#lib/services/sparql-connector.js';
-	import { loadAllConcepts } from '#lib/services/vocabulary-actions.js';
+	import { loadAllConceptsAcrossNamespaces } from '#lib/services/vocabulary-actions.js';
+	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
 
-	let core = $state('');
+	/** Every namespace marked `rse:vocabularyNamespace true` (STORY-636), to search for `?scheme=` across. */
+	let vocabBaseIris = $state<string[]>([]);
 	let concepts = $state<Concept[]>([]);
 	let schemes = $state<ConceptScheme[]>([]);
 	let collections = $state<SkosCollection[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 
-	const scheme = $derived(resolveScheme(schemes, page.url.searchParams.get('scheme') ?? '', core));
+	/** `?ns=` scopes resolution to one namespace (a fast path and disambiguator); absent, search every
+	 *  known vocab namespace (STORY-636) — so an old link (no `?ns=`) still resolves unchanged. */
+	const searchBaseIris = $derived(scopeToRequestedNamespace(page.url.searchParams.get('ns'), vocabBaseIris));
+
+	const scheme = $derived(resolveScheme(schemes, page.url.searchParams.get('scheme') ?? '', searchBaseIris));
 
 	onMount(async () => {
 		if (!page.data.user) return;
 		try {
-			const base = await sparqlConnector.fetchVocabularyNamespace();
-			if (base) {
-				core = base;
+			await namespaceStore.ensureLoaded();
+			vocabBaseIris = namespaceStore.namespaces.filter((n) => n.vocabulary).map((n) => n.baseIri);
+			const bases = scopeToRequestedNamespace(page.url.searchParams.get('ns'), vocabBaseIris);
+			if (bases.length) {
 				[concepts, schemes, collections] = await Promise.all([
-					loadAllConcepts(sparqlConnector).then((c) => c ?? []),
-					sparqlConnector.fetchConceptSchemes(base),
-					sparqlConnector.fetchCollections(base)
+					loadAllConceptsAcrossNamespaces((c, o) => sparqlConnector.fetchConcepts(c, o), bases),
+					sparqlConnector.fetchConceptSchemes(bases),
+					sparqlConnector.fetchCollections(bases)
 				]);
 			}
 		} catch (e) {

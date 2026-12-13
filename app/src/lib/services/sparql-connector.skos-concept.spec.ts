@@ -73,17 +73,25 @@ describe('concept IRIs (STORY-322)', () => {
 	});
 });
 
-describe('SparqlConnector — vocabulary namespace lookup (STORY-322)', () => {
+describe('SparqlConnector — vocabulary namespace lookup (STORY-322, plural STORY-632)', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('returns the marked namespace, or null when none is marked', async () => {
+	it('returns every marked namespace, or [] when none is marked', async () => {
 		const { fn, queries } = mockFetch({ select: () => [{ ns: { value: CORE } }] });
 		vi.stubGlobal('fetch', fn);
-		expect(await connector().fetchVocabularyNamespace()).toBe(CORE);
+		expect(await connector().fetchVocabularyNamespaces()).toEqual([CORE]);
 		expect(queries[0]).toContain(NAMESPACE_VOCABULARY_PREDICATE_IRI);
+		expect(queries[0]).not.toContain('LIMIT 1');
 
 		vi.stubGlobal('fetch', mockFetch().fn);
-		expect(await connector().fetchVocabularyNamespace()).toBeNull();
+		expect(await connector().fetchVocabularyNamespaces()).toEqual([]);
+	});
+
+	it('returns more than one base IRI when more than one namespace carries the marker (STORY-632)', async () => {
+		const govBase = 'http://example.org/gov';
+		const { fn } = mockFetch({ select: () => [{ ns: { value: CORE } }, { ns: { value: govBase } }] });
+		vi.stubGlobal('fetch', fn);
+		expect(await connector().fetchVocabularyNamespaces()).toEqual([CORE, govBase]);
 	});
 });
 
@@ -850,5 +858,90 @@ describe('SparqlConnector — authority as a business unit (concept authority no
 		expect(byLabel('A')).toMatchObject({ authority: 'Data Office', authorityIri: iri });
 		expect(byLabel('B').authority).toBe('Old Office');
 		expect(byLabel('B').authorityIri).toBeUndefined();
+	});
+});
+
+describe('SparqlConnector — multi-graph SKOS reads across vocabulary namespaces (STORY-633)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const GOV = 'http://example.org/gov';
+	const GOV_VOCAB = namespaceGraphs(GOV, { vocab: true }).vocab!;
+
+	/** Rows for every graph actually named in the query's FROM clause, so a call that omits a graph never
+	 *  sees that graph's rows — the "no cross-contamination" guarantee. */
+	function multiGraphRows<T>(rowsByVocab: [string, T[]][]) {
+		return (q: string) => rowsByVocab.filter(([vocab]) => q.includes(`FROM <${vocab}>`)).flatMap(([, rows]) => rows);
+	}
+
+	it('fetchConcepts merges concepts from two vocab namespaces with no duplicates and no cross-contamination', async () => {
+		const a = `${VOCAB}#A`;
+		const b = `${GOV_VOCAB}#B`;
+		const { fn, queries } = mockFetch({
+			select: multiGraphRows([
+				[VOCAB, [{ c: { value: a }, p: { value: SKOS.prefLabel }, o: { value: 'A' }, lang: { value: 'en' } }]],
+				[GOV_VOCAB, [{ c: { value: b }, p: { value: SKOS.prefLabel }, o: { value: 'B' }, lang: { value: 'en' } }]]
+			])
+		});
+		vi.stubGlobal('fetch', fn);
+		const { concepts } = await connector().fetchConcepts([CORE, GOV]);
+		expect(queries[0]).toContain(`FROM <${VOCAB}>`);
+		expect(queries[0]).toContain(`FROM <${GOV_VOCAB}>`);
+		expect(concepts.map((c) => c.iri).sort()).toEqual([a, b]);
+	});
+
+	it('fetchConcepts behaves identically to before this story when called with a single base IRI', async () => {
+		const c = `${VOCAB}#X`;
+		vi.stubGlobal('fetch', mockFetch({
+			select: multiGraphRows([[VOCAB, [{ c: { value: c }, p: { value: SKOS.prefLabel }, o: { value: 'X' }, lang: { value: 'en' } }]]])
+		}).fn);
+		const { concepts } = await connector().fetchConcepts(CORE);
+		expect(concepts.map((c) => c.iri)).toEqual([c]);
+	});
+
+	it('fetchConcepts returns an empty result for an empty namespace list, without sending a request', async () => {
+		const { fn } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		expect(await connector().fetchConcepts([])).toEqual({ concepts: [], hasMore: false });
+		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it('fetchConceptSchemes merges schemes from two vocab namespaces with no duplicates', async () => {
+		const sa = `${VOCAB}#SchemeA`;
+		const sb = `${GOV_VOCAB}#SchemeB`;
+		vi.stubGlobal('fetch', mockFetch({
+			select: multiGraphRows([
+				[VOCAB, [{ s: { value: sa }, p: { value: SKOS.prefLabel }, o: { value: 'Scheme A' }, lang: { value: 'en' } }]],
+				[GOV_VOCAB, [{ s: { value: sb }, p: { value: SKOS.prefLabel }, o: { value: 'Scheme B' }, lang: { value: 'en' } }]]
+			])
+		}).fn);
+		const schemes = await connector().fetchConceptSchemes([CORE, GOV]);
+		expect(schemes.map((s) => s.iri).sort()).toEqual([sa, sb]);
+	});
+
+	it('fetchConceptSchemes returns [] for an empty namespace list', async () => {
+		expect(await connector().fetchConceptSchemes([])).toEqual([]);
+	});
+
+	it('fetchCollections merges collections from two vocab namespaces with no duplicates', async () => {
+		const ca = `${VOCAB}#ColA`;
+		const cb = `${GOV_VOCAB}#ColB`;
+		const rows = multiGraphRows([
+			[VOCAB, [
+				{ c: { value: ca }, p: { value: 'rdf:type' }, o: { value: SKOS.Collection } },
+				{ c: { value: ca }, p: { value: SKOS.prefLabel }, o: { value: 'Col A' }, lang: { value: 'en' } }
+			]],
+			[GOV_VOCAB, [
+				{ c: { value: cb }, p: { value: 'rdf:type' }, o: { value: SKOS.Collection } },
+				{ c: { value: cb }, p: { value: SKOS.prefLabel }, o: { value: 'Col B' }, lang: { value: 'en' } }
+			]]
+		]);
+		// `memberList` only appears in the ordered-collection list-position query; neither fixture collection is ordered.
+		vi.stubGlobal('fetch', mockFetch({ select: (q) => (q.includes('memberList') ? [] : rows(q)) }).fn);
+		const collections = await connector().fetchCollections([CORE, GOV]);
+		expect(collections.map((c) => c.iri).sort()).toEqual([ca, cb]);
+	});
+
+	it('fetchCollections returns [] for an empty namespace list', async () => {
+		expect(await connector().fetchCollections([])).toEqual([]);
 	});
 });

@@ -168,7 +168,7 @@ func (s *Service) Add(ctx context.Context, e Entry, changedBy, changedAt string)
 		return "", err
 	}
 	if e.Kind == "change" && e.Version == "" {
-		v, err := s.currentVersion(ctx)
+		v, err := s.versionForChange(ctx, e.Term)
 		if err != nil {
 			return "", err
 		}
@@ -256,9 +256,73 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Item, error) {
 	return items, nil
 }
 
-// currentVersion is the `owl:versionInfo` of the namespace marked as the vocabulary namespace, or "" when
-// there is none, so that every change is filed under the version it was made in.
-func (s *Service) currentVersion(ctx context.Context) (string, error) {
+// versionForChange resolves the version a "change" entry with no explicit Version is filed under: the
+// owning namespace of term's own triples — mirroring `sparql-connector.ts`'s `findNamespaceOfClass`/
+// `findNamespaceOfSubject` cross-graph `GRAPH ?g {...}` lookup pattern — and that namespace's current
+// `owl:versionInfo`. When term is empty or isn't found in any graph (the entry doesn't name a
+// concept/class, or names one this service can't see), it falls back to the one namespace marked
+// `vocabularyNamespace true`, exactly as before this story — the only case more than one marked
+// namespace made the old lookup an arbitrary pick is now resolved deterministically from the term
+// itself instead.
+func (s *Service) versionForChange(ctx context.Context, term string) (string, error) {
+	if term != "" {
+		ns, err := s.namespaceOfTerm(ctx, term)
+		if err != nil {
+			return "", err
+		}
+		if ns != "" {
+			return s.currentVersion(ctx, ns)
+		}
+	}
+	return s.currentVocabularyVersion(ctx)
+}
+
+// namespaceOfTerm finds which namespace termIRI's own triples live in, by locating the named graph
+// they're stored in (no `FROM`/`FROM NAMED` restriction, so it searches every graph) and stripping
+// whichever of the `/schema`, `/shapes` or `/vocab` suffixes that graph carries to recover the
+// namespace's base IRI. Returns "" — never an error — when termIRI has no triples anywhere yet.
+func (s *Service) namespaceOfTerm(ctx context.Context, term string) (string, error) {
+	if !sparqlsafe.SafeIRI(term) {
+		return "", inputErrorf("Invalid term IRI")
+	}
+	q := fmt.Sprintf(`SELECT ?g WHERE { GRAPH ?g { <%s> ?p ?o } } LIMIT 1`, term)
+	res, err := s.graph.Select(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	if len(res.Results.Bindings) == 0 {
+		return "", nil
+	}
+	g := res.Results.Bindings[0]["g"].Value
+	for _, suffix := range []string{"/schema", "/shapes", "/vocab"} {
+		if strings.HasSuffix(g, suffix) {
+			return strings.TrimSuffix(g, suffix), nil
+		}
+	}
+	return g, nil
+}
+
+// currentVersion is namespace's own `owl:versionInfo`, or "" when it has none.
+func (s *Service) currentVersion(ctx context.Context, namespace string) (string, error) {
+	q := fmt.Sprintf("SELECT ?v FROM <%s> WHERE { <%s> <%s> ?v } LIMIT 1", s.schema, namespace, owlVersionInfo)
+	res, err := s.graph.Select(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	if len(res.Results.Bindings) == 0 {
+		return "", nil
+	}
+	v := res.Results.Bindings[0]["v"].Value
+	if !versionPattern.MatchString(v) {
+		return "", nil
+	}
+	return v, nil
+}
+
+// currentVocabularyVersion is the `owl:versionInfo` of the (single) namespace marked as the vocabulary
+// namespace — the fallback `versionForChange` uses for a change entry with no term to resolve a
+// namespace from, preserved unchanged from before this story for exactly that case.
+func (s *Service) currentVocabularyVersion(ctx context.Context) (string, error) {
 	q := fmt.Sprintf("SELECT ?v FROM <%s> WHERE { ?ns %s true ; <%s> ?v } LIMIT 1", s.schema, s.p("vocabularyNamespace"), owlVersionInfo)
 	res, err := s.graph.Select(ctx, q)
 	if err != nil {

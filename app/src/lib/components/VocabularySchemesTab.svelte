@@ -157,7 +157,7 @@
 			<p class="actions">
 				<button type="button" onclick={() => openConcepts(selected.iri)} data-testid="scheme-open-concepts">Open concepts</button>
 				<a href={appUrl(`/taxonomy?scheme=${encodeURIComponent(selected.iri)}`)} data-testid="scheme-taxonomy-link">Open taxonomy</a>
-				<a href={reviewSchemeUrl(schemeIdForIri(selected.iri, core))} data-testid="scheme-review-link">Printable view to share</a>
+				<a href={reviewSchemeUrl(schemeIdForIri(selected.iri, [core]))} data-testid="scheme-review-link">Printable view to share</a>
 				<button type="button" class="danger" onclick={() => remove(selected.iri, false)} data-testid="scheme-delete">Delete scheme</button>
 			</p>
 			{#if deleteError}<p class="error" role="alert">{deleteError}</p>{/if}

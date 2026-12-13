@@ -26,10 +26,11 @@ export interface VocabularyExtras {
 	schemes: { iri: string }[];
 }
 
-type ExtrasConnector = Pick<SparqlConnector, 'fetchVocabularyNamespace' | 'fetchNamespaceGovernance' | 'fetchCollections' | 'fetchConceptSchemes'>;
+type ExtrasConnector = Pick<SparqlConnector, 'fetchVocabularyNamespaces' | 'fetchNamespaceGovernance' | 'fetchCollections' | 'fetchConceptSchemes'>;
 
 export async function loadVocabularyExtras(connector: ExtrasConnector): Promise<VocabularyExtras> {
-	const core = await connector.fetchVocabularyNamespace();
+	// Interim: first marked namespace only, pending this tile's own multi-namespace story.
+	const core = (await connector.fetchVocabularyNamespaces())[0] ?? null;
 	if (!core) return { governance: null, collections: [], schemes: [] };
 	const [governance, collections, schemes] = await Promise.all([
 		connector.fetchNamespaceGovernance(core),

@@ -92,3 +92,28 @@ describe('ConceptRelations rationale field', () => {
 		expect(screen.queryByLabelText(/Rationale/)).toBeNull();
 	});
 });
+
+describe('ConceptRelations cross-namespace indicator (STORY-637)', () => {
+	it('labels an already-added relation with its target\'s owning namespace when it differs from this concept\'s own', () => {
+		const domainConcept = concept('Bank', {
+			iri: 'http://domain.example/vocab#Bank',
+			related: ['http://core.example/vocab#Lender']
+		});
+		const coreConcept = concept('Lender', { iri: 'http://core.example/vocab#Lender' });
+		const namespaces = [
+			{ baseIri: 'http://domain.example/vocab', prefix: 'dom' },
+			{ baseIri: 'http://core.example/vocab', prefix: 'core' }
+		];
+		render(ConceptRelations, {
+			props: {
+				concept: domainConcept,
+				concepts: [domainConcept, coreConcept],
+				externals: [],
+				namespaces,
+				onAdd: vi.fn(),
+				onRemove: vi.fn()
+			}
+		});
+		expect(screen.getByText('Lender (core)')).toBeTruthy();
+	});
+});

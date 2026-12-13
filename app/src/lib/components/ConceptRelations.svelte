@@ -3,32 +3,41 @@
 	 *  relations with a remove button each, and opens `AddRelationModal` to add one (concept-edit STORY-478); the page writes them. */
 	import AddRelationModal from './AddRelationModal.svelte';
 	import RationaleField from './RationaleField.svelte';
-	import { relationsOf } from '#lib/services/concept-relations.js';
+	import { conceptNamespaceBaseIri, relationsOf } from '#lib/services/concept-relations.js';
 	import { conceptTitle, type Concept, type RelationKind } from '#lib/services/skos-concept.js';
 	import type { FetchedExternalVocabulary } from '#lib/services/sparql-connector.js';
 
 	interface Props {
 		concept: Concept;
-		/** Every concept of the vocabulary. */
+		/** Every concept of the vocabulary, merged across every vocab namespace (STORY-637). */
 		concepts: Concept[];
 		/** The registered external vocabularies, offered as mapping targets. */
 		externals: FetchedExternalVocabulary[];
+		/** Every vocab namespace (STORY-637), to label a related concept that isn't this one's own. */
+		namespaces?: { baseIri: string; prefix: string }[];
 		onAdd: (kind: RelationKind, target: string) => Promise<void>;
 		onRemove: (kind: RelationKind, target: string) => Promise<void>;
 		/** Why the relation is added or removed; the page writes it to the change log. */
 		rationale?: string;
 	}
 
-	let { concept, concepts, externals, onAdd, onRemove, rationale = $bindable('') }: Props = $props();
+	let { concept, concepts, externals, namespaces = [], onAdd, onRemove, rationale = $bindable('') }: Props = $props();
 
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let adding = $state(false);
 
 	const relations = $derived(relationsOf(concept, concepts));
+	const ownNamespace = $derived(conceptNamespaceBaseIri(concept.iri, namespaces));
+	/** A related/mapped concept's title, with its owning namespace appended when it differs from this
+	 *  concept's own (STORY-637). */
 	const titleOf = (iri: string) => {
 		const c = concepts.find((x) => x.iri === iri);
-		return c ? conceptTitle(c) : iri;
+		const label = c ? conceptTitle(c) : iri;
+		const ns = conceptNamespaceBaseIri(iri, namespaces);
+		if (!ns || ns === ownNamespace) return label;
+		const prefix = namespaces.find((n) => n.baseIri === ns)?.prefix || ns;
+		return `${label} (${prefix})`;
 	};
 	async function run(action: () => Promise<void>) {
 		busy = true;
@@ -86,7 +95,7 @@
 	{/if}
 </section>
 
-<AddRelationModal isOpen={adding} {concept} {concepts} {externals} onAdd={add} onClose={() => (adding = false)} />
+<AddRelationModal isOpen={adding} {concept} {concepts} {externals} {namespaces} onAdd={add} onClose={() => (adding = false)} />
 
 <style>
 	h3 {

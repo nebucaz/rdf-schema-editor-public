@@ -6,6 +6,7 @@
 	import {
 		RELATION_KINDS,
 		composeMappingTarget,
+		conceptNamespaceBaseIri,
 		isMappingKind,
 		relationsOf,
 		validateRelation
@@ -16,15 +17,18 @@
 	interface Props {
 		isOpen: boolean;
 		concept: Concept;
-		/** Every concept of the vocabulary. */
+		/** Every concept of the vocabulary, merged across every vocab namespace (STORY-637) so a `related`
+		 *  target can be picked from outside the active one too. */
 		concepts: Concept[];
 		/** The registered external vocabularies, offered as mapping targets. */
 		externals: FetchedExternalVocabulary[];
+		/** Every vocab namespace (STORY-637), to label a candidate that isn't the source concept's own. */
+		namespaces?: { baseIri: string; prefix: string }[];
 		onAdd: (kind: RelationKind, target: string, rationale: string) => Promise<void>;
 		onClose: () => void;
 	}
 
-	let { isOpen, concept, concepts, externals, onAdd, onClose }: Props = $props();
+	let { isOpen, concept, concepts, externals, namespaces = [], onAdd, onClose }: Props = $props();
 
 	let kind = $state<RelationKind>('related');
 	let relatedTarget = $state('');
@@ -50,6 +54,16 @@
 	const candidates = $derived(
 		concepts.filter((c) => c.iri !== concept.iri && c.status !== 'retired' && !relations.related.includes(c.iri))
 	);
+	const ownNamespace = $derived(conceptNamespaceBaseIri(concept.iri, namespaces));
+	/** The candidate's label, with its owning namespace appended when it differs from the source concept's
+	 *  own (STORY-637) — so a cross-namespace pick isn't mistaken for one of this vocabulary's own concepts. */
+	function candidateLabel(c: Concept): string {
+		const label = conceptTitle(c);
+		const ns = conceptNamespaceBaseIri(c.iri, namespaces);
+		if (!ns || ns === ownNamespace) return label;
+		const prefix = namespaces.find((n) => n.baseIri === ns)?.prefix || ns;
+		return `${label} (${prefix})`;
+	}
 
 	async function apply(event: SubmitEvent) {
 		event.preventDefault();
@@ -102,7 +116,7 @@
 				<select bind:value={relatedTarget}>
 					<option value="">(choose)</option>
 					{#each candidates as c (c.iri)}
-						<option value={c.iri}>{conceptTitle(c)}</option>
+						<option value={c.iri}>{candidateLabel(c)}</option>
 					{/each}
 				</select>
 			</label>

@@ -51,6 +51,25 @@ describe('SparqlConnector concept relations (STORY-329)', () => {
 		await expect(connector().addConceptRelation(CORE, bank, 'nope' as never, lender)).rejects.toThrow(/relation/i);
 	});
 
+	it('writes a cross-namespace relation as the identical triple shape, in the source concept\'s own graph (STORY-637)', async () => {
+		const DOMAIN = 'http://example.org/domain';
+		const DOMAIN_VOCAB = namespaceGraphs(DOMAIN, { vocab: true }).vocab!;
+		const domainConcept = `${DOMAIN_VOCAB}#Loan`;
+		const { fn, updates: sameNamespace } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().addConceptRelation(CORE, bank, 'related', lender);
+
+		const { fn: fn2, updates: crossNamespace } = mockFetch();
+		vi.stubGlobal('fetch', fn2);
+		await connector().addConceptRelation(DOMAIN, domainConcept, 'related', lender);
+
+		// Same triple/graph shape either way — only the subject's own (source) graph and IRI differ.
+		expect(crossNamespace[0]).toContain(`GRAPH <${DOMAIN_VOCAB}>`);
+		expect(crossNamespace[0]).toContain(`<${domainConcept}> <${SKOS.related}> <${lender}>`);
+		expect(crossNamespace[0]).toContain('INSERT DATA');
+		expect(crossNamespace[0].replaceAll(domainConcept, bank).replaceAll(DOMAIN_VOCAB, VOCAB)).toEqual(sameNamespace[0]);
+	});
+
 	it('fetchConcepts reads related and the mapping properties', async () => {
 		const { fn } = mockFetch(() => [
 			{ c: { value: bank }, p: { value: SKOS.related }, o: { value: lender } },

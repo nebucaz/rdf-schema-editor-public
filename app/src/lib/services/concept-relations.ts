@@ -43,3 +43,14 @@ export function composeMappingTarget(baseIri: string, input: string): string {
 	if (isWellFormedIri(text) || !baseIri) return text;
 	return `${baseIri}${text}`;
 }
+
+/** The vocab namespace that owns a concept's IRI (STORY-637), by base-IRI prefix match — the longest match
+ *  wins so a namespace's own IRI is never mistaken for a shorter sibling's. `null` when no given namespace
+ *  owns it (an external mapping target, typically). Used to label a cross-namespace relation in the picker
+ *  and in an already-added relation's display. */
+export function conceptNamespaceBaseIri(iri: string, namespaces: readonly { baseIri: string }[]): string | null {
+	const owner = namespaces
+		.filter((n) => iri.startsWith(`${n.baseIri}#`))
+		.sort((a, b) => b.baseIri.length - a.baseIri.length)[0];
+	return owner?.baseIri ?? null;
+}

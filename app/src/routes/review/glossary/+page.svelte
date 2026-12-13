@@ -7,7 +7,8 @@
 	import type { SkosCollection } from '#lib/services/skos-collection.js';
 	import type { Concept } from '#lib/services/skos-concept.js';
 	import { sparqlConnector } from '#lib/services/sparql-connector.js';
-	import { loadAllConcepts } from '#lib/services/vocabulary-actions.js';
+	import { loadAllConceptsAcrossNamespaces } from '#lib/services/vocabulary-actions.js';
+	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
 	import { schemaStore } from '#lib/stores/schema-store.js';
 
 	let concepts = $state<Concept[]>([]);
@@ -20,14 +21,16 @@
 	onMount(async () => {
 		if (!page.data.user) return;
 		try {
-			const core = await sparqlConnector.fetchVocabularyNamespace();
-			if (!core) {
+			await namespaceStore.ensureLoaded();
+			// STORY-636: every marked namespace's own concepts/collections, not just the first.
+			const bases = namespaceStore.namespaces.filter((n) => n.vocabulary).map((n) => n.baseIri);
+			if (bases.length === 0) {
 				hasVocabulary = false;
 				return;
 			}
 			const [all, cols, schema] = await Promise.all([
-				loadAllConcepts(sparqlConnector).then((c) => c ?? []),
-				sparqlConnector.fetchCollections(core),
+				loadAllConceptsAcrossNamespaces((c, o) => sparqlConnector.fetchConcepts(c, o), bases),
+				sparqlConnector.fetchCollections(bases),
 				schemaStore.ensureLoaded('schema')
 			]);
 			concepts = all;

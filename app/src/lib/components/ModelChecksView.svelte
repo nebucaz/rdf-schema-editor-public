@@ -55,13 +55,14 @@
 		load = () => schemaStore.ensureLoaded('full'),
 		loadConcepts = () => loadAllConcepts(sparqlConnector),
 		loadStructure = async () => {
-			const core = await sparqlConnector.fetchVocabularyNamespace();
+			// Interim: first marked namespace only, pending this tab's own multi-namespace story.
+			const core = (await sparqlConnector.fetchVocabularyNamespaces())[0] ?? null;
 			if (!core) return { collections: [], schemes: [] };
 			const [collections, schemes] = await Promise.all([sparqlConnector.fetchCollections(core), sparqlConnector.fetchConceptSchemes(core)]);
 			return { collections, schemes };
 		},
 		loadGovernance = async () => {
-			const core = await sparqlConnector.fetchVocabularyNamespace();
+			const core = (await sparqlConnector.fetchVocabularyNamespaces())[0] ?? null;
 			return core ? { namespaceIri: core, ...(await sparqlConnector.fetchNamespaceGovernance(core)) } : null;
 		},
 		loadQuestions = async () => {

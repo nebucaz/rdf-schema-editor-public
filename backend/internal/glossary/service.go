@@ -23,16 +23,23 @@ const (
 var mappingKinds = []string{"exactMatch", "closeMatch", "relatedMatch", "broadMatch", "narrowMatch"}
 
 var (
-	idPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-	langPattern = regexp.MustCompile(`^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$`)
+	idPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	langPattern      = regexp.MustCompile(`^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$`)
+	qualifierUnsafe  = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+	qualifierDefault = "ns"
 )
+
+// idSeparator joins a namespace qualifier and a concept/scheme's local name once more than one vocab
+// namespace exists (see namespaceQualifiers). Both sides are already restricted to idPattern's
+// character set, so the joined id stays within it too.
+const idSeparator = "__"
 
 // Graph is what the service needs from GraphDB; *graphdb.Client satisfies it. There is no update method on purpose.
 type Graph interface {
 	Select(ctx context.Context, query string) (graphdb.SelectResult, error)
 }
 
-// Service reads the vocabulary of the namespace flagged `rse:vocabularyNamespace`.
+// Service reads the vocabulary of every namespace flagged `rse:vocabularyNamespace`.
 type Service struct {
 	g                Graph
 	defaultNamespace string
@@ -44,20 +51,61 @@ func New(g Graph, defaultNamespaceBaseIRI, rse string) *Service {
 	return &Service{g: g, defaultNamespace: defaultNamespaceBaseIRI, rse: rse}
 }
 
-func (s *Service) vocabularyBase(ctx context.Context) (string, error) {
+// vocabularyBases returns every namespace currently flagged `rse:vocabularyNamespace true`, sorted by
+// base IRI (no `LIMIT 1`: STORY-641 lifts the old singular assumption also re-implemented on the Go
+// side, mirroring STORY-632 on the TS side).
+func (s *Service) vocabularyBases(ctx context.Context) ([]string, error) {
 	graph := sparqlsafe.NamespaceGraphs(s.defaultNamespace).Schema
-	res, err := s.g.Select(ctx, fmt.Sprintf(`SELECT ?ns FROM <%s> WHERE { ?ns <%svocabularyNamespace> true } LIMIT 1`, graph, s.rse))
+	res, err := s.g.Select(ctx, fmt.Sprintf(`SELECT ?ns FROM <%s> WHERE { ?ns <%svocabularyNamespace> true }`, graph, s.rse))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(res.Results.Bindings) == 0 {
-		return "", nil
+	bases := make([]string, 0, len(res.Results.Bindings))
+	for _, b := range res.Results.Bindings {
+		base := b["ns"].Value
+		if err := sparqlsafe.AssertSafeIRI(base, "vocabulary namespace"); err != nil {
+			return nil, err
+		}
+		bases = append(bases, base)
 	}
-	base := res.Results.Bindings[0]["ns"].Value
-	if err := sparqlsafe.AssertSafeIRI(base, "vocabulary namespace"); err != nil {
-		return "", err
+	sort.Strings(bases)
+	return bases, nil
+}
+
+// namespaceQualifiers derives a short, stable, collision-free id-qualifier for each of bases (already
+// sorted), taken from the last `/`-separated path segment of its base IRI (e.g. "http://x/core" ->
+// "core") and sanitized to idPattern's character set. Two namespaces sharing the same segment are
+// disambiguated deterministically, in bases' own sorted order, by appending "-2", "-3", etc. — so the
+// mapping never depends on map iteration order and is reproducible across calls without storing state.
+func namespaceQualifiers(bases []string) map[string]string {
+	out := make(map[string]string, len(bases))
+	seen := map[string]int{}
+	for _, base := range bases {
+		seg := sanitizeQualifier(lastPathSegment(base))
+		seen[seg]++
+		if n := seen[seg]; n > 1 {
+			seg = fmt.Sprintf("%s-%d", seg, n)
+		}
+		out[base] = seg
 	}
-	return base, nil
+	return out
+}
+
+func lastPathSegment(baseIRI string) string {
+	trimmed := strings.TrimSuffix(baseIRI, "/")
+	idx := strings.LastIndexByte(trimmed, '/')
+	if idx < 0 {
+		return trimmed
+	}
+	return trimmed[idx+1:]
+}
+
+func sanitizeQualifier(s string) string {
+	s = qualifierUnsafe.ReplaceAllString(s, "_")
+	if s == "" {
+		return qualifierDefault
+	}
+	return s
 }
 
 func iriList(iris []string) string {
@@ -112,109 +160,143 @@ func langKey(l string) string {
 	return strings.ToLower(l)
 }
 
-// Load reads every scheme and concept of the vocabulary graph. It returns an empty Vocabulary when no namespace is
-// flagged as the vocabulary namespace.
-func (s *Service) Load(ctx context.Context) (Vocabulary, error) {
+// Load reads every scheme and concept of namespace's `/vocab` graph, or — when namespace is empty — of
+// every namespace currently flagged as a vocabulary namespace. Concept/scheme ids stay bare local names
+// while exactly one vocab namespace is marked (unchanged from before STORY-641); once a second one is
+// marked, every id gains a namespace qualifier (see namespaceQualifiers) so two namespaces' same local
+// name never collide in the id space, whether this call is scoped to one namespace or aggregating all
+// of them.
+func (s *Service) Load(ctx context.Context, namespace string) (Vocabulary, error) {
 	empty := Vocabulary{Schemes: []Scheme{}, Concepts: []Concept{}}
-	base, err := s.vocabularyBase(ctx)
-	if err != nil || base == "" {
-		return empty, err
+	if namespace != "" {
+		if err := sparqlsafe.AssertSafeIRI(namespace, "namespace"); err != nil {
+			return empty, err
+		}
 	}
-	graph := strings.TrimSuffix(base, "/") + "/vocab"
-	schemeRows, err := s.g.Select(ctx, fmt.Sprintf(
-		`SELECT ?s ?p ?o FROM <%s> WHERE { ?s a <%sConceptScheme> . ?s ?p ?o . FILTER(?p IN (%s)) }`, graph, skos, iriList(schemePredicates())))
+	bases, err := s.vocabularyBases(ctx)
 	if err != nil {
 		return empty, err
 	}
-	conceptRows, err := s.g.Select(ctx, fmt.Sprintf(
-		`SELECT ?s ?p ?o FROM <%s> WHERE { ?s a <%sConcept> . ?s ?p ?o . FILTER(?p IN (%s)) }`, graph, skos, iriList(s.conceptPredicates())))
-	if err != nil {
-		return empty, err
+	targets := bases
+	if namespace != "" {
+		targets = []string{namespace}
 	}
+	if len(targets) == 0 {
+		return empty, nil
+	}
+	qualifiers := namespaceQualifiers(bases)
+	qualify := len(bases) > 1
 
 	schemes := map[string]*Scheme{}
-	for _, b := range schemeRows.Results.Bindings {
-		iri, p, o := b["s"].Value, b["p"].Value, b["o"].Value
-		sc := schemes[iri]
-		if sc == nil {
-			sc = &Scheme{ID: localName(iri, graph), IRI: iri}
-			schemes[iri] = sc
-		}
-		switch p {
-		case rdfs + "label":
-			sc.Label = o
-		case rdfs + "comment":
-			sc.Description = o
-		case dct + "title":
-			sc.Title = o
-		case dct + "creator":
-			sc.Creator = o
-		case dct + "publisher":
-			sc.Publisher = o
-		case dct + "rights":
-			sc.Rights = o
-		case dct + "modified":
-			sc.ModifiedAt = o
-		}
-	}
-
 	concepts := map[string]*Concept{}
-	for _, b := range conceptRows.Results.Bindings {
-		iri, p, o := b["s"].Value, b["p"].Value, b["o"]
-		c := concepts[iri]
-		if c == nil {
-			c = &Concept{ID: localName(iri, graph), IRI: iri, PrefLabel: map[string]string{}, AltLabels: map[string][]string{}, Definition: map[string]string{}, ScopeNote: map[string]string{}, Status: "proposed"}
-			concepts[iri] = c
+	for _, base := range targets {
+		graph := strings.TrimSuffix(base, "/") + "/vocab"
+		qualifier, known := qualifiers[base]
+		if !known {
+			qualifier = sanitizeQualifier(lastPathSegment(base))
 		}
-		switch p {
-		case skos + "prefLabel":
-			c.PrefLabel[langKey(o.Lang)] = o.Value
-		case skos + "altLabel":
-			c.AltLabels[langKey(o.Lang)] = append(c.AltLabels[langKey(o.Lang)], o.Value)
-		case skos + "definition":
-			c.Definition[langKey(o.Lang)] = o.Value
-		case skos + "scopeNote":
-			c.ScopeNote[langKey(o.Lang)] = o.Value
-		case skos + "notation":
-			c.Notation = append(c.Notation, o.Value)
-		case skos + "example":
-			c.Example = append(c.Example, o.Value)
-		case skos + "inScheme":
-			c.Scheme = o.Value
-		case skos + "topConceptOf":
-			c.TopConcept = true
-			if c.Scheme == "" {
-				c.Scheme = o.Value
+		idOf := func(iri string) string {
+			local := localName(iri, graph)
+			if !qualify {
+				return local
 			}
-		case skos + "broader":
-			c.Broader = append(c.Broader, o.Value)
-		case skos + "related":
-			c.Related = append(c.Related, o.Value)
-		case dct + "created":
-			c.CreatedAt = o.Value
-		case dct + "modified":
-			c.ModifiedAt = o.Value
-		case s.rse + "status":
-			c.Status = o.Value
-		default:
-			for _, k := range mappingKinds {
-				if p == skos+k {
-					c.Mappings = append(c.Mappings, Mapping{Kind: k, Target: o.Value})
+			return qualifier + idSeparator + local
+		}
+
+		schemeRows, err := s.g.Select(ctx, fmt.Sprintf(
+			`SELECT ?s ?p ?o FROM <%s> WHERE { ?s a <%sConceptScheme> . ?s ?p ?o . FILTER(?p IN (%s)) }`, graph, skos, iriList(schemePredicates())))
+		if err != nil {
+			return empty, err
+		}
+		conceptRows, err := s.g.Select(ctx, fmt.Sprintf(
+			`SELECT ?s ?p ?o FROM <%s> WHERE { ?s a <%sConcept> . ?s ?p ?o . FILTER(?p IN (%s)) }`, graph, skos, iriList(s.conceptPredicates())))
+		if err != nil {
+			return empty, err
+		}
+
+		for _, b := range schemeRows.Results.Bindings {
+			iriVal, p, o := b["s"].Value, b["p"].Value, b["o"].Value
+			sc := schemes[iriVal]
+			if sc == nil {
+				sc = &Scheme{ID: idOf(iriVal), IRI: iriVal}
+				schemes[iriVal] = sc
+			}
+			switch p {
+			case rdfs + "label":
+				sc.Label = o
+			case rdfs + "comment":
+				sc.Description = o
+			case dct + "title":
+				sc.Title = o
+			case dct + "creator":
+				sc.Creator = o
+			case dct + "publisher":
+				sc.Publisher = o
+			case dct + "rights":
+				sc.Rights = o
+			case dct + "modified":
+				sc.ModifiedAt = o
+			}
+		}
+
+		for _, b := range conceptRows.Results.Bindings {
+			iriVal, p, o := b["s"].Value, b["p"].Value, b["o"]
+			c := concepts[iriVal]
+			if c == nil {
+				c = &Concept{ID: idOf(iriVal), IRI: iriVal, PrefLabel: map[string]string{}, AltLabels: map[string][]string{}, Definition: map[string]string{}, ScopeNote: map[string]string{}, Status: "proposed"}
+				concepts[iriVal] = c
+			}
+			switch p {
+			case skos + "prefLabel":
+				c.PrefLabel[langKey(o.Lang)] = o.Value
+			case skos + "altLabel":
+				c.AltLabels[langKey(o.Lang)] = append(c.AltLabels[langKey(o.Lang)], o.Value)
+			case skos + "definition":
+				c.Definition[langKey(o.Lang)] = o.Value
+			case skos + "scopeNote":
+				c.ScopeNote[langKey(o.Lang)] = o.Value
+			case skos + "notation":
+				c.Notation = append(c.Notation, o.Value)
+			case skos + "example":
+				c.Example = append(c.Example, o.Value)
+			case skos + "inScheme":
+				c.Scheme = o.Value
+			case skos + "topConceptOf":
+				c.TopConcept = true
+				if c.Scheme == "" {
+					c.Scheme = o.Value
+				}
+			case skos + "broader":
+				c.Broader = append(c.Broader, o.Value)
+			case skos + "related":
+				c.Related = append(c.Related, o.Value)
+			case dct + "created":
+				c.CreatedAt = o.Value
+			case dct + "modified":
+				c.ModifiedAt = o.Value
+			case s.rse + "status":
+				c.Status = o.Value
+			default:
+				for _, k := range mappingKinds {
+					if p == skos+k {
+						c.Mappings = append(c.Mappings, Mapping{Kind: k, Target: o.Value})
+					}
 				}
 			}
 		}
 	}
 
-	// `narrower` and the other half of `related` are derived: the app states each pair once.
-	for iri, c := range concepts {
+	// `narrower` and the other half of `related` are derived: the app states each pair once. This
+	// merges correctly across namespaces too, since concepts is keyed by IRI across every loaded graph.
+	for iriVal, c := range concepts {
 		for _, b := range c.Broader {
 			if parent := concepts[b]; parent != nil {
-				parent.Narrower = append(parent.Narrower, iri)
+				parent.Narrower = append(parent.Narrower, iriVal)
 			}
 		}
 		for _, r := range c.Related {
 			if other := concepts[r]; other != nil {
-				other.Related = append(other.Related, iri)
+				other.Related = append(other.Related, iriVal)
 			}
 		}
 	}
@@ -245,9 +327,12 @@ func (s *Service) Load(ctx context.Context) (Vocabulary, error) {
 	return v, nil
 }
 
-// Schemes lists every scheme.
-func (s *Service) Schemes(ctx context.Context) ([]Scheme, error) {
-	v, err := s.Load(ctx)
+// Schemes lists every scheme, optionally scoped to one vocab namespace.
+func (s *Service) Schemes(ctx context.Context, namespace string) ([]Scheme, error) {
+	if namespace != "" && !sparqlsafe.SafeIRI(namespace) {
+		return nil, badInput("invalid namespace")
+	}
+	v, err := s.Load(ctx, namespace)
 	return v.Schemes, err
 }
 
@@ -267,6 +352,9 @@ func (s *Service) Concepts(ctx context.Context, f Filter) (Page, error) {
 	}
 	if f.Lang != "" && !langPattern.MatchString(f.Lang) {
 		return Page{}, badInput("invalid language tag")
+	}
+	if f.Namespace != "" && !sparqlsafe.SafeIRI(f.Namespace) {
+		return Page{}, badInput("invalid namespace")
 	}
 	var since time.Time
 	if f.ModifiedSince != "" {
@@ -290,7 +378,7 @@ func (s *Service) Concepts(ctx context.Context, f Filter) (Page, error) {
 		size = DefaultPageSize
 	}
 
-	v, err := s.Load(ctx)
+	v, err := s.Load(ctx, f.Namespace)
 	if err != nil {
 		return Page{}, err
 	}
@@ -357,12 +445,14 @@ func inLanguage(c Concept, lang string) Concept {
 	return c
 }
 
-// Concept returns one concept by its id (the local name in the vocabulary graph).
+// Concept returns one concept by its id (the local name in its vocabulary graph, namespace-qualified
+// once more than one vocab namespace is marked — see Load). It is always resolved against every vocab
+// namespace, since the id alone already disambiguates which one it came from.
 func (s *Service) Concept(ctx context.Context, id string) (Concept, error) {
 	if !idPattern.MatchString(id) {
 		return Concept{}, badInput("invalid concept id")
 	}
-	v, err := s.Load(ctx)
+	v, err := s.Load(ctx, "")
 	if err != nil {
 		return Concept{}, err
 	}

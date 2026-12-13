@@ -5,10 +5,12 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import ExportVocabularyModal from './ExportVocabularyModal.svelte';
 import { fixtureSchemes, SCHEME } from '#lib/services/skos-fixture.js';
 
-function setup() {
+const NS = 'https://ns.example';
+
+function setup(namespaceBaseIri = NS) {
 	const onExport = vi.fn();
 	const onClose = vi.fn();
-	render(ExportVocabularyModal, { props: { isOpen: true, schemes: fixtureSchemes, onExport, onClose } });
+	render(ExportVocabularyModal, { props: { isOpen: true, schemes: fixtureSchemes, namespaceBaseIri, onExport, onClose } });
 	return { onExport, onClose };
 }
 
@@ -17,7 +19,7 @@ describe('ExportVocabularyModal (STORY-414)', () => {
 		const { onExport } = setup();
 		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 		expect(onExport).toHaveBeenCalledWith({
-			format: 'turtle', schemeIri: '', includeEditorialNotes: false, includeProjectPredicates: false, classExactMatch: false, includeShapes: false
+			format: 'turtle', schemeIri: '', namespaceBaseIri: NS, includeEditorialNotes: false, includeProjectPredicates: false, classExactMatch: false, includeShapes: false
 		});
 	});
 
@@ -30,8 +32,14 @@ describe('ExportVocabularyModal (STORY-414)', () => {
 		await fireEvent.click(screen.getByLabelText('Include SHACL shapes'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 		expect(onExport).toHaveBeenCalledWith({
-			format: 'turtle', schemeIri: SCHEME, includeEditorialNotes: true, includeProjectPredicates: true, classExactMatch: true, includeShapes: true
+			format: 'turtle', schemeIri: SCHEME, namespaceBaseIri: NS, includeEditorialNotes: true, includeProjectPredicates: true, classExactMatch: true, includeShapes: true
 		});
+	});
+
+	it("defaults to whichever namespace the Vocabulary page is active on", async () => {
+		const { onExport } = setup('https://other-ns.example');
+		await fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+		expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ namespaceBaseIri: 'https://other-ns.example' }));
 	});
 
 	it('disables the Turtle-only options for CSV, and exports them off', async () => {

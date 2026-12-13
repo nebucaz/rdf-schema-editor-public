@@ -2,6 +2,7 @@
  * Trees for the taxonomy outline (ontology-pipeline STORY-328): the `skos:broader` tree of one scheme and
  * the read-only `rdfs:subClassOf` tree of one namespace. Pure; nothing here reads or writes GraphDB.
  */
+import { conceptNamespaceBaseIri } from './concept-relations';
 import { conceptTitle, type Concept } from './skos-concept';
 import type { FetchedSchema } from './sparql-connector';
 
@@ -94,7 +95,8 @@ export function validateReparent(concepts: Concept[], childIri: string, parentIr
 	if (!child || !parent) return 'The concept was not found';
 	if (childIri === parentIri) return 'A concept cannot be broader than itself';
 	if (child.topConcept) return 'A top concept has no broader concept; clear its top-concept mark first';
-	if (child.schemeIri !== parent.schemeIri) return 'Both concepts must be in the same scheme';
+	// Cross-scheme (same namespace or not) is allowed (STORY-638): a domain vocabulary's concepts can nest
+	// under a different scheme's, typically the core enterprise vocabulary's, own concepts.
 	// The move closes a cycle when the new parent already sits below the child.
 	const byIri = new Map(concepts.map((c) => [c.iri, c]));
 	const seen = new Set<string>();
@@ -156,6 +158,24 @@ export function ancestorsOf(concepts: Concept[], iri: string): Set<string> {
 /** The concepts that lie on a `skos:broader` cycle, whatever their scheme. */
 export function broaderCycleMembers(concepts: Concept[]): Set<string> {
 	return cycleMembers(new Map(concepts.map((c) => [c.iri, c])));
+}
+
+/** The vocab namespaces (STORY-638), other than `activeBaseIri`, that a `broader` pointer leaving
+ *  `concepts`' own set actually reaches — the bounded set worth fetching more concepts from to complete
+ *  ancestor/cycle detection across a namespace boundary. Never every vocab namespace unconditionally
+ *  (plan.md's risk mitigation: bound the cost to repositories that actually use cross-namespace links). */
+export function referencedNamespaces(concepts: Concept[], activeBaseIri: string, vocabBaseIris: readonly string[]): string[] {
+	const known = new Set(concepts.map((c) => c.iri));
+	const namespaces = vocabBaseIris.map((baseIri) => ({ baseIri }));
+	const referenced = new Set<string>();
+	for (const c of concepts) {
+		for (const p of c.broader ?? []) {
+			if (known.has(p)) continue;
+			const owner = conceptNamespaceBaseIri(p, namespaces);
+			if (owner && owner !== activeBaseIri) referenced.add(owner);
+		}
+	}
+	return [...referenced];
 }
 
 /** Levels of the deepest path below (and including) a node. */

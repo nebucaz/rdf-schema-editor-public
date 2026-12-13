@@ -21,7 +21,7 @@ ex:Employees a skos:Concept ; skos:prefLabel "Employees"@en .
 const file = (name: string, text: string) => new File([text], name, { type: 'text/plain' });
 
 function setup(over: Record<string, unknown> = {}) {
-	const onApply = vi.fn(async (_w: ImportWrites) => ({ logProblem: null as string | null, findings: [] as GateFinding[] }));
+	const onApply = vi.fn(async (_w: ImportWrites, _ns?: string) => ({ logProblem: null as string | null, findings: [] as GateFinding[] }));
 	const onClose = vi.fn();
 	render(ImportVocabularyModal, { props: { isOpen: true, existing: fixtureVocabulary(), onApply, onClose, ...over } });
 	return { onApply, onClose };
@@ -453,5 +453,112 @@ ex:Two a skos:Concept ; skos:prefLabel "Two"@en ; skos:inScheme ex:S ; skos:broa
 			await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
 			expect(await screen.findByRole('alert')).toHaveTextContent('Give the new scheme a name');
 		});
+	});
+});
+
+describe('Namespace targeting (STORY-639)', () => {
+	const NS_A = 'https://ns-a.example';
+	const NS_B = 'https://ns-b.example';
+	const NS_C = 'https://ns-c.example';
+	const SAMPLE = `@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <http://sample.example/demo#> .
+ex:One a skos:Concept ; skos:prefLabel "One"@en .
+`;
+	const open = async () => {
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('demo.ttl', SAMPLE)] } });
+		await screen.findByText('Where it lands');
+	};
+	const apply = async () => {
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Apply import/ }));
+	};
+
+	it('shows a namespace selector listing every vocab namespace, defaulting to the active one', async () => {
+		setup({
+			existing: { schemes: [], concepts: [], collections: [] },
+			coreBaseIri: NS_A,
+			vocabNamespaces: [{ baseIri: NS_A, prefix: 'nsA' }, { baseIri: NS_B, prefix: 'nsB' }]
+		});
+		await open();
+		const select = screen.getByLabelText('Vocabulary namespace') as HTMLSelectElement;
+		expect(select.value).toBe(NS_A);
+		expect(Array.from(select.options).map((o) => o.value)).toEqual([NS_A, NS_B]);
+	});
+
+	it('no longer claims the destination is fixed', async () => {
+		setup({ existing: { schemes: [], concepts: [], collections: [] }, coreBaseIri: NS_A, vocabNamespaces: [{ baseIri: NS_A, prefix: 'nsA' }] });
+		await open();
+		expect(screen.queryByText(/Always the vocabulary graph of this repository/)).toBeNull();
+	});
+
+	it('selecting a different vocab namespace and applying writes into that namespace', async () => {
+		const { onApply } = setup({
+			existing: { schemes: [], concepts: [], collections: [] },
+			coreBaseIri: NS_A,
+			vocabNamespaces: [{ baseIri: NS_A, prefix: 'nsA' }, { baseIri: NS_B, prefix: 'nsB' }]
+		});
+		await open();
+		await fireEvent.change(screen.getByLabelText('Vocabulary namespace'), { target: { value: NS_B } });
+		await apply();
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		expect(onApply.mock.calls[0][1]).toBe(NS_B);
+	});
+
+	it('reloads the preview baseline for the newly selected namespace', async () => {
+		const onSelectNamespace = vi.fn(async () => ({
+			schemes: [{ iri: `${NS_B}#SchemeB`, name: [{ text: 'B Scheme', lang: '' }], description: [], scope: { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' } }],
+			concepts: [],
+			collections: []
+		}));
+		setup({
+			existing: { schemes: [], concepts: [], collections: [] },
+			coreBaseIri: NS_A,
+			vocabNamespaces: [{ baseIri: NS_A, prefix: 'nsA' }, { baseIri: NS_B, prefix: 'nsB' }],
+			onSelectNamespace
+		});
+		await open();
+		await fireEvent.change(screen.getByLabelText('Vocabulary namespace'), { target: { value: NS_B } });
+		await waitFor(() => expect(onSelectNamespace).toHaveBeenCalledWith(NS_B));
+		expect(await screen.findByText('B Scheme')).toBeTruthy();
+	});
+
+	it('flags a namespace with no vocab graph yet as vocabulary-owning before applying into it', async () => {
+		const order: string[] = [];
+		const onMarkVocabulary = vi.fn(async () => {
+			order.push('mark');
+		});
+		const onApply = vi.fn(async (_w: ImportWrites, _ns?: string) => {
+			order.push('apply');
+			return { logProblem: null as string | null, findings: [] as GateFinding[] };
+		});
+		render(ImportVocabularyModal, {
+			props: {
+				isOpen: true,
+				existing: { schemes: [], concepts: [], collections: [] },
+				coreBaseIri: NS_A,
+				vocabNamespaces: [{ baseIri: NS_A, prefix: 'nsA' }],
+				otherNamespaces: [{ baseIri: NS_C, prefix: 'nsC' }],
+				onMarkVocabulary,
+				onApply,
+				onClose: vi.fn()
+			}
+		});
+		await open();
+		await fireEvent.change(screen.getByLabelText('Vocabulary namespace'), { target: { value: NS_C } });
+		await waitFor(() => expect(onMarkVocabulary).toHaveBeenCalledWith(NS_C));
+		await apply();
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		expect(onApply.mock.calls[0][1]).toBe(NS_C);
+		expect(order).toEqual(['mark', 'apply']);
+	});
+
+	it("a single-vocab-namespace repository's import still targets that namespace, with one pre-selected option", async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] }, coreBaseIri: NS_A });
+		await open();
+		const select = screen.getByLabelText('Vocabulary namespace') as HTMLSelectElement;
+		expect(Array.from(select.options).map((o) => o.value)).toEqual([NS_A]);
+		await apply();
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		expect(onApply.mock.calls[0][1]).toBe(NS_A);
 	});
 });

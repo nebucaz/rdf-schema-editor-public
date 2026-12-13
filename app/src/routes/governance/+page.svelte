@@ -48,7 +48,8 @@
 	async function load() {
 		error = null;
 		try {
-			core = await sparqlConnector.fetchVocabularyNamespace();
+			// Interim: first marked namespace only; this page isn't in scope for a multi-namespace rework.
+			core = (await sparqlConnector.fetchVocabularyNamespaces())[0] ?? null;
 			if (!core) return;
 			businessUnits = await sparqlConnector.fetchBusinessUnits(core).catch(() => []);
 			[governance, entries, fullLog, requests, questions] = await Promise.all([

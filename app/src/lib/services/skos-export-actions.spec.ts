@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { buildExportFiles, DEFAULT_EXPORT_SETTINGS } from './skos-export-actions';
-import { SCHEME, fixtureVocabulary } from './skos-fixture';
+import { describe, expect, it, vi } from 'vitest';
+import { buildExportFiles, runVocabularyExport, DEFAULT_EXPORT_SETTINGS } from './skos-export-actions';
+import { SCHEME, fixtureConcepts, fixtureVocabulary } from './skos-fixture';
+import type { ConceptScheme } from './skos-concept';
 import { SKOS_SHAPES_TURTLE } from './skos-shapes';
 
 const now = new Date('2026-11-17T10:00:00Z');
@@ -36,5 +37,50 @@ describe('buildExportFiles (STORY-414)', () => {
 		expect(withNotes.content).toContain('Check the HR wording');
 		const csv = buildExportFiles(fixtureVocabulary(), { ...DEFAULT_EXPORT_SETTINGS, format: 'csv', includeEditorialNotes: true }, now)[0];
 		expect(csv.content).not.toContain('Check the HR wording');
+	});
+});
+
+describe('runVocabularyExport (STORY-640)', () => {
+	const NS_A = 'https://ns-a.example';
+	const NS_B = 'https://ns-b.example';
+	const emptyScope = { purpose: '', decisionsSupported: '', outOfScope: '', stakeholders: '' };
+	const schemeA: ConceptScheme = { iri: `${NS_A}#SchemeA`, name: [{ text: 'Scheme A', lang: '' }], description: [], scope: emptyScope };
+	const schemeB: ConceptScheme = { iri: `${NS_B}#SchemeB`, name: [{ text: 'Scheme B', lang: '' }], description: [], scope: emptyScope };
+	const conceptA = { ...fixtureConcepts[0], iri: `${NS_A}#ConceptA`, prefLabels: [{ text: 'Concept A', lang: 'en' }], schemeIri: schemeA.iri };
+	const conceptB = { ...fixtureConcepts[0], iri: `${NS_B}#ConceptB`, prefLabels: [{ text: 'Concept B', lang: 'en' }], schemeIri: schemeB.iri };
+
+	function deps() {
+		return {
+			fetchConceptSchemes: vi.fn(async (b: string) => (b === NS_A ? [schemeA] : [schemeB])),
+			fetchConcepts: vi.fn(async (b: string) => (b === NS_A ? [conceptA] : [conceptB])),
+			fetchCollections: vi.fn(async () => []),
+			fetchClassLinks: vi.fn(async () => [])
+		};
+	}
+
+	it("loads and serializes only the given namespace's data", async () => {
+		const d = deps();
+		const [file] = await runVocabularyExport(d, { ...DEFAULT_EXPORT_SETTINGS, namespaceBaseIri: NS_A }, now);
+		expect(file.content).toContain('Concept A');
+		expect(file.content).not.toContain('Concept B');
+		expect(d.fetchConceptSchemes).toHaveBeenCalledWith(NS_A);
+		expect(d.fetchConcepts).toHaveBeenCalledWith(NS_A);
+		expect(d.fetchCollections).toHaveBeenCalledWith(NS_A);
+	});
+
+	it('combining namespaceBaseIri and schemeIri narrows to exactly one scheme within one namespace', async () => {
+		const d = deps();
+		const [file] = await runVocabularyExport(d, { ...DEFAULT_EXPORT_SETTINGS, namespaceBaseIri: NS_B, schemeIri: schemeB.iri }, now);
+		expect(file.name).toBe('scheme-b-2026-11-17.ttl');
+		expect(file.content).toContain('Concept B');
+		expect(file.content).not.toContain('Concept A');
+	});
+
+	it('only loads class links when classExactMatch is set', async () => {
+		const d = deps();
+		await runVocabularyExport(d, { ...DEFAULT_EXPORT_SETTINGS, namespaceBaseIri: NS_A }, now);
+		expect(d.fetchClassLinks).not.toHaveBeenCalled();
+		await runVocabularyExport(d, { ...DEFAULT_EXPORT_SETTINGS, namespaceBaseIri: NS_A, classExactMatch: true }, now);
+		expect(d.fetchClassLinks).toHaveBeenCalledTimes(1);
 	});
 });

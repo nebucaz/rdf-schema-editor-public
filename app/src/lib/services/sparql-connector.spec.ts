@@ -5030,8 +5030,6 @@ function mockNamespaceFetch(
 		namespaceExists?: boolean;
 		entryCount?: number;
 		locked?: boolean;
-		/** Another namespace already carries the vocabularyNamespace marker (STORY-321). */
-		otherVocabularyMarked?: boolean;
 		/** The namespace being deleted carries the marker (STORY-321). */
 		vocabularyMarked?: boolean;
 	} = {}
@@ -5057,8 +5055,7 @@ function mockNamespaceFetch(
 		}
 		if (q.includes('ASK')) {
 			if (q.includes(NAMESPACE_VOCABULARY_PREDICATE_IRI)) {
-				const marked = q.includes('FILTER') ? fixture.otherVocabularyMarked : fixture.vocabularyMarked;
-				return new Response(JSON.stringify({ head: {}, boolean: marked ?? false }), { status: 200 });
+				return new Response(JSON.stringify({ head: {}, boolean: fixture.vocabularyMarked ?? false }), { status: 200 });
 			}
 			if (q.includes(NAMESPACE_LOCKED_PREDICATE_IRI)) {
 				return new Response(JSON.stringify({ head: {}, boolean: fixture.locked ?? false }), {
@@ -5558,7 +5555,7 @@ describe('SparqlConnector — namespace management (STORY-027)', () => {
 	});
 
 	it('updateNamespaceVocabulary marks the namespace when no other one carries the marker (STORY-321)', async () => {
-		const { fn, updates } = mockNamespaceFetch({ otherVocabularyMarked: false });
+		const { fn, updates } = mockNamespaceFetch();
 		vi.stubGlobal('fetch', fn);
 
 		const coreBase = 'http://example.org/core';
@@ -5569,19 +5566,33 @@ describe('SparqlConnector — namespace management (STORY-027)', () => {
 		expect(updates[0]).toContain(`<${coreBase}> <${NAMESPACE_VOCABULARY_PREDICATE_IRI}> true`);
 	});
 
-	it('updateNamespaceVocabulary refuses a second marked namespace (STORY-321)', async () => {
-		const { fn, updates } = mockNamespaceFetch({ otherVocabularyMarked: true });
+	it('updateNamespaceVocabulary marks a second namespace without refusing, and both are then discoverable (STORY-632)', async () => {
+		const coreBase = 'http://example.org/core';
+		const govBase = 'http://example.org/gov';
+		const marked = new Set([coreBase]);
+		const fn = vi.fn(async (_url: string, opts: { body: string }) => {
+			const body = JSON.parse(opts.body);
+			if (body.update !== undefined) {
+				marked.add(govBase);
+				return new Response(JSON.stringify({ success: true }), { status: 200 });
+			}
+			return new Response(
+				JSON.stringify({
+					head: { vars: ['ns'] },
+					results: { bindings: [...marked].map((ns) => ({ ns: { type: 'uri', value: ns } })) }
+				}),
+				{ status: 200 }
+			);
+		});
 		vi.stubGlobal('fetch', fn);
 
 		const connector = new SparqlConnector('/api/sparql');
-		await expect(connector.updateNamespaceVocabulary('http://example.org/gov', true)).rejects.toThrow(
-			/already the vocabulary namespace/
-		);
-		expect(updates).toHaveLength(0);
+		await expect(connector.updateNamespaceVocabulary(govBase, true)).resolves.toBeUndefined();
+		expect(await connector.fetchVocabularyNamespaces()).toEqual([coreBase, govBase]);
 	});
 
 	it('updateNamespaceVocabulary(false) removes the marker without checking others (STORY-321)', async () => {
-		const { fn, updates, queries } = mockNamespaceFetch({ otherVocabularyMarked: true });
+		const { fn, updates, queries } = mockNamespaceFetch();
 		vi.stubGlobal('fetch', fn);
 
 		const coreBase = 'http://example.org/core';

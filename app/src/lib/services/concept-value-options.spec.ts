@@ -89,7 +89,7 @@ describe('conceptOptionEntries (STORY-438)', () => {
 
 	it('fetches the scheme from the vocabulary namespace and yields the options of the field', async () => {
 		const connector = {
-			fetchVocabularyNamespace: vi.fn(async () => 'http://example.org/core'),
+			fetchVocabularyNamespaces: vi.fn(async () => ['http://example.org/core']),
 			fetchConcepts: vi.fn(async () => ({ concepts: [concept('Planned', 'Planned')], hasMore: false }))
 		};
 		const entries = await conceptOptionEntries(connector, field);
@@ -99,7 +99,7 @@ describe('conceptOptionEntries (STORY-438)', () => {
 
 	it('adds the limit marker when more concepts exist', async () => {
 		const connector = {
-			fetchVocabularyNamespace: async () => 'http://example.org/core',
+			fetchVocabularyNamespaces: async () => ['http://example.org/core'],
 			fetchConcepts: async () => ({ concepts: [concept('Planned', 'Planned')], hasMore: true })
 		};
 		const entries = await conceptOptionEntries(connector, field);
@@ -107,7 +107,7 @@ describe('conceptOptionEntries (STORY-438)', () => {
 	});
 
 	it('yields no options without a vocabulary namespace', async () => {
-		const connector = { fetchVocabularyNamespace: async () => null, fetchConcepts: vi.fn() };
+		const connector = { fetchVocabularyNamespaces: async () => [], fetchConcepts: vi.fn() };
 		expect(await conceptOptionEntries(connector, field)).toEqual([['urn:field', []]]);
 		expect(connector.fetchConcepts).not.toHaveBeenCalled();
 	});

@@ -22,13 +22,15 @@ func (noRowsGraph) Select(context.Context, string) (graphdb.SelectResult, error)
 }
 
 type fakeGlossary struct {
-	filter  glossary.Filter
-	err     error
-	empty   bool
-	schemes []glossary.Scheme
+	filter    glossary.Filter
+	schemesNS string
+	err       error
+	empty     bool
+	schemes   []glossary.Scheme
 }
 
-func (f *fakeGlossary) Schemes(context.Context) ([]glossary.Scheme, error) {
+func (f *fakeGlossary) Schemes(_ context.Context, namespace string) ([]glossary.Scheme, error) {
+	f.schemesNS = namespace
 	if f.empty {
 		return []glossary.Scheme{}, f.err
 	}
@@ -110,10 +112,22 @@ func TestGlossaryEmptyListsAreArrays(t *testing.T) {
 
 func TestGlossaryPassesTheQueryParametersOn(t *testing.T) {
 	f := &fakeGlossary{}
-	get(glossaryRouter(f), "/glossary/concepts?scheme=Workforce&lang=de&modifiedSince=2026-01-01&page=2&pageSize=10", "")
-	want := glossary.Filter{SchemeID: "Workforce", Lang: "de", ModifiedSince: "2026-01-01", Page: 2, PageSize: 10}
+	get(glossaryRouter(f), "/glossary/concepts?namespace=http://e/core&scheme=Workforce&lang=de&modifiedSince=2026-01-01&page=2&pageSize=10", "")
+	want := glossary.Filter{Namespace: "http://e/core", SchemeID: "Workforce", Lang: "de", ModifiedSince: "2026-01-01", Page: 2, PageSize: 10}
 	if f.filter != want {
 		t.Errorf("filter = %+v", f.filter)
+	}
+}
+
+func TestGlossarySchemesForwardsTheNamespaceParameter(t *testing.T) {
+	f := &fakeGlossary{}
+	get(glossaryRouter(f), "/glossary/schemes?namespace=http://e/core", "")
+	if f.schemesNS != "http://e/core" {
+		t.Errorf("schemesNS = %q", f.schemesNS)
+	}
+	get(glossaryRouter(f), "/glossary/schemes", "")
+	if f.schemesNS != "" {
+		t.Errorf("schemesNS = %q, want empty when omitted", f.schemesNS)
 	}
 }
 

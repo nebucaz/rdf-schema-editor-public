@@ -149,3 +149,99 @@ func TestAClientVersionOnAChangeIsKept(t *testing.T) {
 		t.Errorf("queries %v update %s", g.queries, g.updates[0])
 	}
 }
+
+// bindingGraph answers a query by a fixed function of the query text — needed for the two-namespace
+// tests below, where the term-lookup query and the version-lookup query must each get their own answer
+// (a plain fakeGraph with one `bindings` slice for everything can't tell them apart).
+type bindingGraph struct {
+	updates []string
+	queries []string
+	answer  func(q string) []map[string]graphdb.Binding
+}
+
+func (g *bindingGraph) Update(_ context.Context, u string) error {
+	g.updates = append(g.updates, u)
+	return nil
+}
+
+func (g *bindingGraph) Select(_ context.Context, q string) (graphdb.SelectResult, error) {
+	g.queries = append(g.queries, q)
+	var r graphdb.SelectResult
+	r.Results.Bindings = g.answer(q)
+	return r, nil
+}
+
+// twoNamespaceGraph answers `GRAPH ?g {...}` term lookups for two concepts, each living in a different
+// namespace's own `/schema` graph, and `owl:versionInfo` lookups for each of those namespaces. Term
+// lookups are told apart from version lookups by the `GRAPH ?g` keyword the former alone uses.
+func twoNamespaceGraph(conceptA, nsA, versionA, conceptB, nsB, versionB string) *bindingGraph {
+	g := &bindingGraph{}
+	g.answer = func(q string) []map[string]graphdb.Binding {
+		switch {
+		case strings.Contains(q, "GRAPH ?g") && strings.Contains(q, "<"+conceptA+">"):
+			return []map[string]graphdb.Binding{{"g": {Value: nsA + "/schema"}}}
+		case strings.Contains(q, "GRAPH ?g") && conceptB != "" && strings.Contains(q, "<"+conceptB+">"):
+			return []map[string]graphdb.Binding{{"g": {Value: nsB + "/schema"}}}
+		case strings.Contains(q, "<"+nsA+"> <"+owlVersionInfo+">"):
+			return []map[string]graphdb.Binding{{"v": {Value: versionA}}}
+		case nsB != "" && strings.Contains(q, "<"+nsB+"> <"+owlVersionInfo+">"):
+			return []map[string]graphdb.Binding{{"v": {Value: versionB}}}
+		}
+		return nil
+	}
+	return g
+}
+
+func TestAChangeEntryFilesUnderItsOwnConceptsNamespaceVersionNotAnArbitraryOne(t *testing.T) {
+	conceptA, nsA := ns+"/A/vocab#Widget", ns+"/A"
+	conceptB, nsB := ns+"/B/vocab#Gadget", ns+"/B"
+	g := twoNamespaceGraph(conceptA, nsA, "1.0.0", conceptB, nsB, "2.0.0")
+	s := New(g, ns)
+	s.mint = func() string { return "T1" }
+
+	if _, err := s.Add(context.Background(), Entry{Kind: "change", Summary: "A changed", Term: conceptA}, "alice", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.updates[0], `changeVersion> "1.0.0"`) {
+		t.Errorf("namespace A entry: update = %s", g.updates[0])
+	}
+
+	if _, err := s.Add(context.Background(), Entry{Kind: "change", Summary: "B changed", Term: conceptB}, "bob", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.updates[1], `changeVersion> "2.0.0"`) {
+		t.Errorf("namespace B entry: update = %s", g.updates[1])
+	}
+}
+
+func TestANoTermChangeEntryFallsBackToTheSingleMarkedVocabularyNamespace(t *testing.T) {
+	g := &fakeGraph{bindings: []map[string]graphdb.Binding{{"v": {Value: "3.3.3"}}}}
+	s := svc(g)
+	if _, err := s.Add(context.Background(), Entry{Kind: "change", Summary: "no term"}, "alice", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.updates[0], `changeVersion> "3.3.3"`) {
+		t.Errorf("update = %s", g.updates[0])
+	}
+	if len(g.queries) != 1 || !strings.Contains(g.queries[0], "vocabularyNamespace") {
+		t.Errorf("queries = %v", g.queries)
+	}
+}
+
+func TestATermNotFoundInAnyGraphFallsBackToTheSingleMarkedVocabularyNamespace(t *testing.T) {
+	g := &bindingGraph{}
+	g.answer = func(q string) []map[string]graphdb.Binding {
+		if strings.Contains(q, "vocabularyNamespace") {
+			return []map[string]graphdb.Binding{{"v": {Value: "9.0.0"}}}
+		}
+		return nil // the term-lookup query finds nothing anywhere
+	}
+	s := New(g, ns)
+	s.mint = func() string { return "T1" }
+	if _, err := s.Add(context.Background(), Entry{Kind: "change", Summary: "unknown term", Term: ns + "#Unknown"}, "alice", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.updates[0], `changeVersion> "9.0.0"`) {
+		t.Errorf("update = %s", g.updates[0])
+	}
+}

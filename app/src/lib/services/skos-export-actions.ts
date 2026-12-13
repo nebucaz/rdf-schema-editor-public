@@ -5,12 +5,16 @@
 import { serializeSkosCsv } from './skos-export-csv';
 import { serializeSkosTurtle, type SkosVocabulary } from './skos-export';
 import { SKOS_SHAPES_TURTLE } from './skos-shapes';
-import { primaryText } from './skos-concept';
+import { primaryText, type Concept, type ConceptScheme } from './skos-concept';
+import type { SkosCollection } from './skos-collection';
 
 export interface ExportSettings {
 	format: 'turtle' | 'csv';
 	/** `''` exports every scheme. */
 	schemeIri: string;
+	/** Which vocab namespace to export (STORY-640); narrows alongside `schemeIri`, which is scoped to
+	 *  this namespace's own schemes. `''` only while no vocab namespace is known yet. */
+	namespaceBaseIri: string;
 	includeEditorialNotes: boolean;
 	includeProjectPredicates: boolean;
 	classExactMatch: boolean;
@@ -21,6 +25,7 @@ export interface ExportSettings {
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
 	format: 'turtle',
 	schemeIri: '',
+	namespaceBaseIri: '',
 	includeEditorialNotes: false,
 	includeProjectPredicates: false,
 	classExactMatch: false,
@@ -62,4 +67,26 @@ export function buildExportFiles(vocab: SkosVocabulary, settings: ExportSettings
 	];
 	if (settings.includeShapes) files.push({ name: `${base}.shapes.ttl`, mime: 'text/turtle', content: SKOS_SHAPES_TURTLE });
 	return files;
+}
+
+export interface ExportLoadDeps {
+	fetchConceptSchemes: (baseIri: string) => Promise<ConceptScheme[]>;
+	fetchConcepts: (baseIri: string) => Promise<Concept[]>;
+	fetchCollections: (baseIri: string) => Promise<SkosCollection[]>;
+	/** Only called when `settings.classExactMatch` is set. */
+	fetchClassLinks: () => Promise<{ classIri: string; conceptIri: string }[]>;
+}
+
+/** Loads `settings.namespaceBaseIri`'s own vocabulary and builds its export files (STORY-640) — the
+ *  counterpart of `applyImport` on the import side: `buildExportFiles` stays pure and directly testable
+ *  on an already-loaded vocabulary, this adds the one IO step the page used to do itself, always scoped
+ *  to the chosen namespace rather than whichever one happened to be active. */
+export async function runVocabularyExport(deps: ExportLoadDeps, settings: ExportSettings, now: Date = new Date()): Promise<ExportFile[]> {
+	const [schemes, concepts, collections, classLinks] = await Promise.all([
+		deps.fetchConceptSchemes(settings.namespaceBaseIri),
+		deps.fetchConcepts(settings.namespaceBaseIri),
+		deps.fetchCollections(settings.namespaceBaseIri),
+		settings.classExactMatch ? deps.fetchClassLinks() : Promise.resolve([])
+	]);
+	return buildExportFiles({ schemes, concepts, collections, classLinks }, settings, now);
 }

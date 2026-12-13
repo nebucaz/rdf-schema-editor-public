@@ -14,6 +14,7 @@
 	import { importChangeSummary, selectImportWrites, type EntryDecision, type ImportWrites } from '#lib/services/skos-import-apply.js';
 	import type { SkosVocabulary } from '#lib/services/skos-export.js';
 	import type { GateFinding } from '#lib/services/gates/types.js';
+	import type { FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import { appUrl } from '#lib/utils/urls.js';
 
 	interface Props {
@@ -21,12 +22,53 @@
 		/** What the vocabulary holds now; the preview compares the file with it. */
 		existing: SkosVocabulary;
 		coreBaseIri?: string;
-		/** Writes the selection; resolves with the log problem (if any) and the gate findings. */
-		onApply: (writes: ImportWrites) => Promise<{ logProblem: string | null; findings: GateFinding[] }>;
+		/** Every namespace already marked `rse:vocabularyNamespace true` (STORY-639); offered as the import's
+		 *  destination. Falls back to `coreBaseIri` alone when omitted, for backward compatibility. */
+		vocabNamespaces?: Pick<FetchedNamespace, 'baseIri' | 'prefix'>[];
+		/** Namespaces with no `/vocab` graph yet, offered as "start a new vocabulary here" (STORY-639). */
+		otherNamespaces?: Pick<FetchedNamespace, 'baseIri' | 'prefix'>[];
+		/** Loads `baseIri`'s current vocabulary, so switching the destination keeps the preview's conflict/
+		 *  similar detection scoped to where the import will actually land. */
+		onSelectNamespace?: (baseIri: string) => Promise<SkosVocabulary>;
+		/** Marks a namespace from `otherNamespaces` as vocabulary-owning, before it can be chosen. */
+		onMarkVocabulary?: (baseIri: string) => Promise<void>;
+		/** Writes the selection into `namespaceBaseIri`; resolves with the log problem (if any) and the gate findings. */
+		onApply: (writes: ImportWrites, namespaceBaseIri: string) => Promise<{ logProblem: string | null; findings: GateFinding[] }>;
 		onClose: () => void;
 	}
 
-	let { isOpen, existing, coreBaseIri = DEFAULT_NAMESPACE_BASE_IRI, onApply, onClose }: Props = $props();
+	let {
+		isOpen,
+		existing,
+		coreBaseIri = DEFAULT_NAMESPACE_BASE_IRI,
+		vocabNamespaces = [],
+		otherNamespaces = [],
+		onSelectNamespace,
+		onMarkVocabulary,
+		onApply,
+		onClose
+	}: Props = $props();
+
+	/** Where the import will land; starts on the namespace active on the Vocabulary page. */
+	let targetNamespace = $state(coreBaseIri);
+	/** `existing`, rescoped to `targetNamespace` whenever it changes (STORY-639) — the preview must compare
+	 *  the file against the namespace it will actually be written into, not always the one that was active
+	 *  when the modal opened. */
+	let targetExisting = $state(existing);
+	const namespaceOptions = $derived(vocabNamespaces.length ? vocabNamespaces : [{ baseIri: coreBaseIri, prefix: '' }]);
+
+	async function chooseNamespace(baseIri: string) {
+		if (baseIri === targetNamespace) return;
+		error = null;
+		try {
+			if (!namespaceOptions.some((ns) => ns.baseIri === baseIri)) await onMarkVocabulary?.(baseIri);
+			targetNamespace = baseIri;
+			if (onSelectNamespace) targetExisting = await onSelectNamespace(baseIri);
+			toBase = `${targetNamespace}#`;
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'The namespace could not be switched';
+		}
+	}
 
 	const COLUMN_CHOICES = ['ignore', 'scheme', 'iri', 'notation', 'prefLabel', 'definition', 'altLabel', 'hiddenLabel', 'broader', 'related'];
 	const TABS = ['New', 'Changed', 'Conflicting', 'Similar', 'Skipped', 'Import Log'] as const;
@@ -104,7 +146,7 @@
 			}
 			rewriteIris = false;
 			fromBase = format === 'turtle' ? detectBase(text) : '';
-			toBase = `${coreBaseIri}#`;
+			toBase = `${targetNamespace}#`;
 		} catch (e) {
 			error = e instanceof ImportRefused || e instanceof Error ? e.message : 'The file could not be read.';
 		}
@@ -125,7 +167,7 @@
 			options.fromBase = fromBase;
 			options.toBase = toBase;
 		}
-		if (schemeChoice === NEW_SCHEME) options.scheme = { kind: 'new', name: newSchemeName, iri: newSchemeName.trim() ? conceptSchemeIri(newSchemeName.trim(), coreBaseIri) : '' };
+		if (schemeChoice === NEW_SCHEME) options.scheme = { kind: 'new', name: newSchemeName, iri: newSchemeName.trim() ? conceptSchemeIri(newSchemeName.trim(), targetNamespace) : '' };
 		else if (schemeChoice) options.scheme = { kind: 'existing', iri: schemeChoice };
 		return options;
 	}
@@ -154,13 +196,13 @@
 			let parsed;
 			if (format === 'hierarchy') {
 				const name = newSchemeName.trim();
-				const target: SchemeTarget = { kind: 'new', name: newSchemeName, iri: name ? conceptSchemeIri(name, coreBaseIri) : '' };
+				const target: SchemeTarget = { kind: 'new', name: newSchemeName, iri: name ? conceptSchemeIri(name, targetNamespace) : '' };
 				const problem = retargetProblem({ scheme: target });
 				if (problem) {
 					error = problem;
 					return;
 				}
-				parsed = parseHierarchyCsv(hierarchyRows, { coreBaseIri, taxonomyName: name, language: importLanguage.trim() || undefined });
+				parsed = parseHierarchyCsv(hierarchyRows, { coreBaseIri: targetNamespace, taxonomyName: name, language: importLanguage.trim() || undefined });
 			} else {
 				const options = retargetOptions();
 				const problem = retargetProblem(options);
@@ -170,11 +212,11 @@
 				}
 				const read =
 					format === 'csv'
-						? parseSkosCsv(text, { coreBaseIri, existing: existing.concepts, columnMap: applyDefaultLanguage(headers, columnMap, importLanguage) })
+						? parseSkosCsv(text, { coreBaseIri: targetNamespace, existing: targetExisting.concepts, columnMap: applyDefaultLanguage(headers, columnMap, importLanguage) })
 						: parseSkosTurtle(text);
 				parsed = retargetImport(read, options);
 			}
-			plan = buildImportPlan(parsed, existing);
+			plan = buildImportPlan(parsed, targetExisting);
 			entryDecisions = {};
 			sameAs = {};
 			tab = plan.errors.length > 0 ? 'Import Log' : plan.counts.new ? 'New' : plan.counts.changed ? 'Changed' : plan.counts.conflicting ? 'Conflicting' : 'New';
@@ -192,10 +234,10 @@
 	};
 	/** Whether a file has been read (CSV/Turtle text, or the hierarchical format's rows from `.xlsx`). */
 	const loaded = $derived(text !== '' || hierarchyRows.length > 0);
-	const existingTitle = (iri: string) => existing.concepts.find((c) => c.iri === iri)?.prefLabels[0]?.text ?? localName(iri);
+	const existingTitle = (iri: string) => targetExisting.concepts.find((c) => c.iri === iri)?.prefLabels[0]?.text ?? localName(iri);
 
 	const byStatus = (status: PlanEntry['status']) => (plan?.entries ?? []).filter((e) => e.status === status);
-	const writes = $derived(plan ? selectImportWrites(plan, existing, { entries: entryDecisions, sameAs: Object.fromEntries(Object.entries(sameAs).filter(([, v]) => v)) }, fileName) : null);
+	const writes = $derived(plan ? selectImportWrites(plan, targetExisting, { entries: entryDecisions, sameAs: Object.fromEntries(Object.entries(sameAs).filter(([, v]) => v)) }, fileName) : null);
 	const nothingToWrite = $derived(!writes || writes.schemes.length + writes.concepts.length + writes.collections.length === 0);
 	const count = (t: Tab) =>
 		!plan
@@ -213,7 +255,7 @@
 		busy = true;
 		error = null;
 		try {
-			const { logProblem, findings } = await onApply(writes);
+			const { logProblem, findings } = await onApply(writes, targetNamespace);
 			result = { summary: importChangeSummary(writes), logProblem, findings, rejected: writes.rejected };
 			step = 3;
 		} catch (e) {
@@ -228,6 +270,8 @@
 		plan = null;
 		text = '';
 		fileName = '';
+		targetNamespace = coreBaseIri;
+		targetExisting = existing;
 		rewriteIris = false;
 		fromBase = '';
 		toBase = '';
@@ -299,11 +343,26 @@
 			{#if loaded}
 				<fieldset class="landing">
 					<legend>Where it lands</legend>
+					<label>
+						Vocabulary namespace
+						<select value={targetNamespace} onchange={(e) => chooseNamespace(e.currentTarget.value)}>
+							{#each namespaceOptions as ns (ns.baseIri)}
+								<option value={ns.baseIri}>{ns.prefix || ns.baseIri}</option>
+							{/each}
+							{#if onMarkVocabulary && otherNamespaces.length}
+								<optgroup label="Start a new vocabulary in…">
+									{#each otherNamespaces as ns (ns.baseIri)}
+										<option value={ns.baseIri}>{ns.prefix || ns.baseIri}</option>
+									{/each}
+								</optgroup>
+							{/if}
+						</select>
+					</label>
 					<p class="hint">
 						{#if format === 'hierarchy'}
-							Always the vocabulary graph of this repository. Every row becomes a concept in one new scheme, named below.
+							Every row becomes a concept in one new scheme, named below.
 						{:else}
-							Always the vocabulary graph of this repository. You can also choose the IRIs and the scheme.
+							You can also choose the IRIs and the scheme.
 						{/if}
 					</p>
 					{#if format === 'turtle'}
@@ -318,7 +377,7 @@
 							</label>
 							<label>
 								Replace it with
-								<input type="text" bind:value={toBase} placeholder="{coreBaseIri}#" />
+								<input type="text" bind:value={toBase} placeholder="{targetNamespace}#" />
 							</label>
 						{/if}
 					{/if}
@@ -332,7 +391,7 @@
 							Scheme for every concept
 							<select bind:value={schemeChoice}>
 								<option value="">As in the file</option>
-								{#each existing.schemes as sch (sch.iri)}<option value={sch.iri}>{schemeDisplayName(sch)}</option>{/each}
+								{#each targetExisting.schemes as sch (sch.iri)}<option value={sch.iri}>{schemeDisplayName(sch)}</option>{/each}
 								<option value={NEW_SCHEME}>A new scheme…</option>
 							</select>
 						</label>

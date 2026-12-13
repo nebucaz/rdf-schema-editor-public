@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildClassTree, buildTaxonomy, validateReparent, type TaxonomyNode } from './taxonomy-tree';
+import {
+	ancestorsOf,
+	broaderCycleMembers,
+	buildClassTree,
+	buildTaxonomy,
+	referencedNamespaces,
+	validateReparent,
+	type TaxonomyNode
+} from './taxonomy-tree';
 import type { Concept } from './skos-concept';
 import type { FetchedSchema } from './sparql-connector';
 
@@ -86,13 +94,75 @@ describe('validateReparent', () => {
 		expect(validateReparent(concepts, 'urn:c:Dog', 'urn:c:Puppy')).toMatch(/cycle/i);
 	});
 
-	it('refuses a parent in another scheme', () => {
-		const foreign = concept('Foreign', { schemeIri: 'urn:scheme:b' });
-		expect(validateReparent([...concepts, foreign], 'urn:c:Dog', 'urn:c:Foreign')).toMatch(/scheme/i);
-	});
-
 	it('refuses to give a top concept a broader concept', () => {
 		expect(validateReparent(concepts, 'urn:c:Animal', 'urn:c:Plant')).toMatch(/top concept/i);
+	});
+
+	it('allows a same-namespace, cross-scheme reparent (STORY-638: intentional scope change, not a regression)', () => {
+		const foreign = concept('Foreign', { schemeIri: 'urn:scheme:b' });
+		expect(validateReparent([...concepts, foreign], 'urn:c:Dog', 'urn:c:Foreign')).toBeNull();
+	});
+
+	it('allows a cross-namespace reparent (STORY-638: a domain concept under a core-vocabulary concept)', () => {
+		const coreConcept = concept('CoreTerm', {
+			iri: 'http://core.example/vocab#CoreTerm',
+			schemeIri: 'urn:scheme:core',
+			topConcept: true
+		});
+		const domainConcept = concept('DomainTerm', {
+			iri: 'http://domain.example/vocab#DomainTerm',
+			schemeIri: 'urn:scheme:domain'
+		});
+		expect(validateReparent([coreConcept, domainConcept], domainConcept.iri, coreConcept.iri)).toBeNull();
+	});
+
+	it('still refuses a same-scheme cycle after the scheme check is relaxed (regression)', () => {
+		expect(validateReparent(concepts, 'urn:c:Dog', 'urn:c:Puppy')).toMatch(/cycle/i);
+	});
+
+	it('still allows a same-scheme, same-namespace reparent (regression)', () => {
+		expect(validateReparent(concepts, 'urn:c:Dog', 'urn:c:Plant')).toBeNull();
+	});
+});
+
+describe('ancestorsOf and broaderCycleMembers across a namespace boundary (STORY-638)', () => {
+	const core = (id: string, over: Partial<Concept> = {}) =>
+		concept(id, { iri: `http://core.example/vocab#${id}`, schemeIri: 'urn:scheme:core', ...over });
+	const domain = (id: string, over: Partial<Concept> = {}) =>
+		concept(id, { iri: `http://domain.example/vocab#${id}`, schemeIri: 'urn:scheme:domain', ...over });
+
+	it('ancestorsOf lists ancestors beyond a namespace boundary when the merged concepts are given', () => {
+		const grandparent = core('Grandparent', { topConcept: true });
+		const parent = core('Parent', { broader: [grandparent.iri] });
+		const child = domain('Child', { broader: [parent.iri] });
+		const ancestors = ancestorsOf([grandparent, parent, child], child.iri);
+		expect([...ancestors].sort()).toEqual([grandparent.iri, parent.iri].sort());
+	});
+
+	it('detects a cycle spanning two namespaces', () => {
+		const a = domain('A', { broader: ['http://core.example/vocab#B'] });
+		const b = core('B', { broader: ['http://domain.example/vocab#A'] });
+		const cyclic = broaderCycleMembers([a, b]);
+		expect([...cyclic].sort()).toEqual([a.iri, b.iri].sort());
+	});
+
+	it('referencedNamespaces names only the namespace a broader pointer leaving the active set actually reaches', () => {
+		const vocabBaseIris = ['http://domain.example/vocab', 'http://core.example/vocab', 'http://other.example/vocab'];
+		const child = domain('Child', { broader: ['http://core.example/vocab#Parent'] });
+		expect(referencedNamespaces([child], 'http://domain.example/vocab', vocabBaseIris)).toEqual([
+			'http://core.example/vocab'
+		]);
+	});
+
+	it('referencedNamespaces finds nothing when every broader pointer already resolves within the active set', () => {
+		const parent = domain('Parent', { topConcept: true });
+		const child = domain('Child', { broader: [parent.iri] });
+		expect(
+			referencedNamespaces([parent, child], 'http://domain.example/vocab', [
+				'http://domain.example/vocab',
+				'http://core.example/vocab'
+			])
+		).toEqual([]);
 	});
 });
 

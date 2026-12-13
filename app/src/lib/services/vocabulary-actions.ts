@@ -55,13 +55,14 @@ export async function addAlternativeToConcept(
  *  vocabulary from looping. */
 export async function loadAllConcepts(
 	deps: {
-		fetchVocabularyNamespace: () => Promise<string | null>;
+		fetchVocabularyNamespaces: () => Promise<string[]>;
 		fetchConcepts: (core: string, options: { limit: number; offset: number }) => Promise<{ concepts: Concept[]; hasMore: boolean }>;
 	},
 	pageSize = 1000,
 	maxPages = 10
 ): Promise<Concept[] | null> {
-	const core = await deps.fetchVocabularyNamespace();
+	// Interim: first marked namespace only, pending this screen's own multi-namespace story.
+	const core = (await deps.fetchVocabularyNamespaces())[0] ?? null;
 	if (!core) return null;
 	const all: Concept[] = [];
 	for (let page = 0; page < maxPages; page++) {
@@ -70,4 +71,21 @@ export async function loadAllConcepts(
 		if (!hasMore) break;
 	}
 	return all;
+}
+
+/** Every concept of every namespace in `baseIris`, merged (STORY-636) — for the `/review/*` pages, which
+ *  must search across all vocab namespaces rather than pick one the way `loadAllConcepts` does. Reads each
+ *  namespace's own pages independently (so one namespace's own concepts are never mixed into another's
+ *  `hasMore` paging), in parallel. `[]`, not `null`, for an empty `baseIris` — there's no single "no
+ *  vocabulary namespace" case to report here, just nothing to search. */
+export async function loadAllConceptsAcrossNamespaces(
+	fetchConcepts: (core: string, options: { limit: number; offset: number }) => Promise<{ concepts: Concept[]; hasMore: boolean }>,
+	baseIris: readonly string[],
+	pageSize = 1000,
+	maxPages = 10
+): Promise<Concept[]> {
+	const perNamespace = await Promise.all(
+		baseIris.map((base) => loadAllConcepts({ fetchVocabularyNamespaces: async () => [base], fetchConcepts }, pageSize, maxPages))
+	);
+	return perNamespace.flatMap((concepts) => concepts ?? []);
 }

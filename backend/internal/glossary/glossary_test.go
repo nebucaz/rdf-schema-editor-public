@@ -13,6 +13,7 @@ import (
 const (
 	defaultNS = "http://example.org/default"
 	coreNS    = "http://example.org/core"
+	domainNS  = "http://example.org/domainb"
 	schemaNS  = defaultNS + "/schema#"
 )
 
@@ -65,25 +66,42 @@ func typed(v, dt string) graphdb.Binding {
 	return graphdb.Binding{Type: "literal", Value: v, Datatype: dt}
 }
 
-type fakeGraph struct {
-	queries  []string
-	ns       string
+// nsRows is one namespace's raw scheme/concept rows, as a fakeGraph serves them for that namespace's
+// own `/vocab` graph.
+type nsRows struct {
 	schemes  []map[string]graphdb.Binding
 	concepts []map[string]graphdb.Binding
+}
+
+// fakeGraph answers the three query shapes the service sends: the `vocabularyNamespace` discovery
+// query (answered from nsList, in whatever order given — the service itself sorts), a `ConceptScheme`
+// query and a `Concept` query for one base's own `/vocab` graph (matched by the literal `<base/vocab>`
+// substring in the query's `FROM` clause, since each base gets its own fixture rows here).
+type fakeGraph struct {
+	queries []string
+	nsList  []string
+	data    map[string]*nsRows
 }
 
 func (g *fakeGraph) Select(_ context.Context, q string) (graphdb.SelectResult, error) {
 	g.queries = append(g.queries, q)
 	var r graphdb.SelectResult
-	switch {
-	case strings.Contains(q, "vocabularyNamespace"):
-		if g.ns != "" {
-			r.Results.Bindings = []map[string]graphdb.Binding{{"ns": iri(g.ns)}}
+	if strings.Contains(q, "vocabularyNamespace") {
+		for _, n := range g.nsList {
+			r.Results.Bindings = append(r.Results.Bindings, map[string]graphdb.Binding{"ns": iri(n)})
 		}
-	case strings.Contains(q, "ConceptScheme"):
-		r.Results.Bindings = g.schemes
-	default:
-		r.Results.Bindings = g.concepts
+		return r, nil
+	}
+	for base, rows := range g.data {
+		if !strings.Contains(q, "<"+base+"/vocab>") {
+			continue
+		}
+		if strings.Contains(q, "ConceptScheme") {
+			r.Results.Bindings = rows.schemes
+		} else {
+			r.Results.Bindings = rows.concepts
+		}
+		return r, nil
 	}
 	return r, nil
 }
@@ -92,19 +110,19 @@ func row(s string, p string, o graphdb.Binding) map[string]graphdb.Binding {
 	return map[string]graphdb.Binding{"s": iri(s), "p": iri(p), "o": o}
 }
 
-// graphFrom turns the fixture into the rows a GraphDB would return, hidden labels and editorial notes included
-// (the service must not serve them even if they reach it).
-func graphFrom(f fixture) *fakeGraph {
-	g := &fakeGraph{ns: coreNS}
+// rowsFromFixture turns the fixture into the rows a GraphDB would return, hidden labels and editorial
+// notes included (the service must not serve them even if they reach it).
+func rowsFromFixture(f fixture) *nsRows {
+	rows := &nsRows{}
 	for _, s := range f.Schemes {
-		g.schemes = append(g.schemes,
+		rows.schemes = append(rows.schemes,
 			row(s.IRI, rdfs+"label", lit(s.Name)), row(s.IRI, rdfs+"comment", lit(s.Description)),
 			row(s.IRI, dct+"title", lit(s.Metadata.Title)), row(s.IRI, dct+"creator", lit(s.Metadata.Creator)),
 			row(s.IRI, dct+"publisher", lit(s.Metadata.Publisher)), row(s.IRI, dct+"rights", lit(s.Metadata.Rights)),
 			row(s.IRI, dct+"modified", typed(s.Metadata.Modified, xsd+"dateTime")))
 	}
 	for _, c := range f.Concepts {
-		add := func(p string, o graphdb.Binding) { g.concepts = append(g.concepts, row(c.IRI, p, o)) }
+		add := func(p string, o graphdb.Binding) { rows.concepts = append(rows.concepts, row(c.IRI, p, o)) }
 		for _, l := range c.PrefLabels {
 			add(skos+"prefLabel", tag(l.Text, l.Lang))
 		}
@@ -147,7 +165,27 @@ func graphFrom(f fixture) *fakeGraph {
 		add(dct+"created", typed(c.Created, xsd+"date"))
 		add(dct+"modified", typed(c.Modified, xsd+"date"))
 	}
-	return g
+	return rows
+}
+
+// graphFrom builds a single-vocab-namespace fakeGraph from the golden fixture, as before STORY-641.
+func graphFrom(f fixture) *fakeGraph {
+	return &fakeGraph{nsList: []string{coreNS}, data: map[string]*nsRows{coreNS: rowsFromFixture(f)}}
+}
+
+// oneConceptGraph is a minimal fixture for one base: one scheme and one concept at
+// "<base>/vocab#<conceptLocal>", for tests that only care about namespace plumbing, not full concept
+// field coverage (that's graphFrom's job).
+func oneConceptRows(schemeLocal, conceptLocal, base, label string) *nsRows {
+	schemeIRI := base + "/vocab#" + schemeLocal
+	conceptIRI := base + "/vocab#" + conceptLocal
+	return &nsRows{
+		schemes: []map[string]graphdb.Binding{row(schemeIRI, rdfs+"label", lit(schemeLocal))},
+		concepts: []map[string]graphdb.Binding{
+			row(conceptIRI, skos+"prefLabel", tag(label, "en")),
+			row(conceptIRI, skos+"inScheme", iri(schemeIRI)),
+		},
+	}
 }
 
 func newService(g *fakeGraph) *Service { return New(g, defaultNS, schemaNS) }
@@ -155,7 +193,7 @@ func newService(g *fakeGraph) *Service { return New(g, defaultNS, schemaNS) }
 func TestTurtleMatchesTheGoldenFile(t *testing.T) {
 	f := loadFixture(t)
 	svc := newService(graphFrom(f))
-	v, err := svc.Load(context.Background())
+	v, err := svc.Load(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +219,7 @@ func TestTurtleMatchesTheGoldenFile(t *testing.T) {
 func TestNeitherFormatServesHiddenLabelsEditorialNotesOrInternalFields(t *testing.T) {
 	f := loadFixture(t)
 	g := graphFrom(f)
-	v, err := newService(g).Load(context.Background())
+	v, err := newService(g).Load(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +240,7 @@ func TestNeitherFormatServesHiddenLabelsEditorialNotesOrInternalFields(t *testin
 }
 
 func TestConceptFieldsAndDerivedRelations(t *testing.T) {
-	v, err := newService(graphFrom(loadFixture(t))).Load(context.Background())
+	v, err := newService(graphFrom(loadFixture(t))).Load(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +326,7 @@ func TestInvalidInputIsRejected(t *testing.T) {
 		"modifiedSince": {ModifiedSince: "yesterday"},
 		"page":          {Page: -1},
 		"page size":     {PageSize: 100000},
+		"namespace":     {Namespace: "http://x/> } DROP"},
 	} {
 		if _, err := svc.Concepts(context.Background(), f); !IsInputError(err) {
 			t.Errorf("%s: err = %v", name, err)
@@ -311,7 +350,7 @@ func TestOneConceptAndNotFound(t *testing.T) {
 
 func TestSchemes(t *testing.T) {
 	svc := newService(graphFrom(loadFixture(t)))
-	s, err := svc.Schemes(context.Background())
+	s, err := svc.Schemes(context.Background(), "")
 	if err != nil || len(s) != 1 {
 		t.Fatalf("%v, %v", s, err)
 	}
@@ -322,13 +361,13 @@ func TestSchemes(t *testing.T) {
 
 func TestWithoutAVocabularyNamespaceEverythingIsEmpty(t *testing.T) {
 	g := graphFrom(loadFixture(t))
-	g.ns = ""
+	g.nsList = nil
 	svc := newService(g)
 	page, err := svc.Concepts(context.Background(), Filter{})
 	if err != nil || page.Items == nil || len(page.Items) != 0 {
 		t.Errorf("%+v, %v", page, err)
 	}
-	schemes, err := svc.Schemes(context.Background())
+	schemes, err := svc.Schemes(context.Background(), "")
 	if err != nil || schemes == nil || len(schemes) != 0 {
 		t.Errorf("%v, %v", schemes, err)
 	}
@@ -336,8 +375,123 @@ func TestWithoutAVocabularyNamespaceEverythingIsEmpty(t *testing.T) {
 
 func TestTheVocabularyBaseIsCheckedBeforeItIsSplicedIntoAQuery(t *testing.T) {
 	g := graphFrom(loadFixture(t))
-	g.ns = "http://x/> } DROP ALL {"
-	if _, err := newService(g).Load(context.Background()); err == nil {
+	g.nsList = []string{"http://x/> } DROP ALL {"}
+	if _, err := newService(g).Load(context.Background(), ""); err == nil {
 		t.Error("an unsafe namespace IRI must be refused")
+	}
+}
+
+// --- STORY-641: multiple vocabulary namespaces ---
+
+func twoNamespaceGraph() *fakeGraph {
+	return &fakeGraph{
+		nsList: []string{domainNS, coreNS}, // deliberately unsorted; the service must sort
+		data: map[string]*nsRows{
+			coreNS:   oneConceptRows("CoreScheme", "Alpha", coreNS, "Core Alpha"),
+			domainNS: oneConceptRows("DomainScheme", "Alpha", domainNS, "Domain Alpha"),
+		},
+	}
+}
+
+func TestVocabularyBasesReturnsEveryMarkedNamespaceSorted(t *testing.T) {
+	svc := newService(twoNamespaceGraph())
+	bases, err := svc.vocabularyBases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bases) != 2 || bases[0] != coreNS || bases[1] != domainNS {
+		t.Errorf("bases = %v", bases)
+	}
+}
+
+func TestNamespaceFilterScopesResultsOmittingAggregates(t *testing.T) {
+	svc := newService(twoNamespaceGraph())
+	ctx := context.Background()
+
+	scoped, err := svc.Concepts(ctx, Filter{Namespace: domainNS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scoped.Items) != 1 || !strings.HasPrefix(scoped.Items[0].IRI, domainNS) {
+		t.Errorf("scoped to domain = %+v", scoped.Items)
+	}
+
+	all, err := svc.Concepts(ctx, Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Items) != 2 {
+		t.Errorf("aggregated = %+v", all.Items)
+	}
+
+	schemes, err := svc.Schemes(ctx, coreNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(schemes) != 1 || !strings.HasPrefix(schemes[0].IRI, coreNS) {
+		t.Errorf("schemes scoped to core = %+v", schemes)
+	}
+}
+
+func TestTwoNamespacesSameLocalNameConceptsGetDistinctIds(t *testing.T) {
+	svc := newService(twoNamespaceGraph())
+	all, err := svc.Concepts(context.Background(), Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Items) != 2 {
+		t.Fatalf("items = %+v", all.Items)
+	}
+	ids := map[string]string{} // id -> IRI
+	for _, c := range all.Items {
+		if other, dup := ids[c.ID]; dup {
+			t.Fatalf("id %q collides: %q and %q", c.ID, other, c.IRI)
+		}
+		ids[c.ID] = c.IRI
+		if !strings.HasSuffix(c.ID, idSeparator+"Alpha") {
+			t.Errorf("qualified id must still end in the local name: %q", c.ID)
+		}
+	}
+}
+
+func TestNamespaceQualifiersDisambiguateCollidingLastSegments(t *testing.T) {
+	bases := []string{"http://a.example/core", "http://b.example/core", "http://c.example/other"}
+	q := namespaceQualifiers(bases)
+	if q["http://a.example/core"] == q["http://b.example/core"] {
+		t.Errorf("colliding segments must be disambiguated: %+v", q)
+	}
+	if q["http://c.example/other"] != "other" {
+		t.Errorf("non-colliding segment should stay bare: %+v", q)
+	}
+	seen := map[string]bool{}
+	for _, v := range q {
+		if seen[v] {
+			t.Fatalf("qualifiers not unique: %+v", q)
+		}
+		seen[v] = true
+	}
+}
+
+func TestConceptByIdResolvesAcrossNamespacesWhetherScopedOrAggregated(t *testing.T) {
+	svc := newService(twoNamespaceGraph())
+	ctx := context.Background()
+
+	all, err := svc.Concepts(ctx, Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range all.Items {
+		got, err := svc.Concept(ctx, want.ID)
+		if err != nil || got.IRI != want.IRI {
+			t.Errorf("Concept(%q) = %+v, %v; want IRI %q", want.ID, got, err, want.IRI)
+		}
+	}
+}
+
+func TestASingleVocabNamespaceRepositoryKeepsBareIds(t *testing.T) {
+	svc := newService(graphFrom(loadFixture(t)))
+	c, err := svc.Concept(context.Background(), "Nurse")
+	if err != nil || c.ID != "Nurse" {
+		t.Errorf("single-namespace id must stay bare: %+v, %v", c, err)
 	}
 }

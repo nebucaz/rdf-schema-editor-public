@@ -125,6 +125,7 @@
 	import { filterListedNamespaces } from '#lib/utils/visibility.js';
 	import { isEdgeHidden, isExternalNodeHidden, buildExternalReferencingSources } from '#lib/utils/visibility.js';
 	import { classifyAddedElement } from '#lib/services/workspace-add.js';
+	import { hasVocabularyNamespace } from '#lib/services/concept-badge.js';
 	import {
 		addIndividualToSchema,
 		removeIndividualFromSchema,
@@ -3589,7 +3590,7 @@
 				onToggle={(baseIri) => workbenchActions.toggleNamespaceVisibility(baseIri)}
 			/>
 		</div>
-		<CanvasViewToggles showConceptBadge={namespaceStore.namespaces.some((n) => n.vocabulary)} />
+		<CanvasViewToggles showConceptBadge={hasVocabularyNamespace(namespaceStore.namespaces)} />
 	</div>
 	<div
 		class="canvas-wrap"

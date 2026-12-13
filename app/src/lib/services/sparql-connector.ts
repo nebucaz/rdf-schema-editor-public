@@ -3110,7 +3110,8 @@ export class SparqlConnector {
 	 *  Throws, before anything is written, when there is no vocabulary namespace or no such scheme. */
 	private async resolveConceptScheme(schemeIri: string): Promise<{ name: string }> {
 		this.assertSafeSparqlIri(schemeIri, 'scheme IRI');
-		const coreBaseIri = await this.fetchVocabularyNamespace();
+		// Interim: first marked namespace only, pending STORY-633's multi-graph SKOS reads.
+		const coreBaseIri = (await this.fetchVocabularyNamespaces())[0] ?? null;
 		if (!coreBaseIri) {
 			throw new Error('No vocabulary namespace is set, so there is no concept scheme to point the property at');
 		}
@@ -5534,9 +5535,9 @@ export class SparqlConnector {
 		`);
 	}
 
-	/** Marks or unmarks a namespace as the vocabulary namespace (STORY-321). At most one namespace
-	 *  carries the marker: marking while another one does throws. Unmarking only removes the triple;
-	 *  an existing `/vocab` graph is left alone. */
+	/** Marks or unmarks a namespace as the vocabulary namespace (STORY-321, plural since STORY-632). Any
+	 *  number of namespaces may carry the marker at once. Unmarking only removes the triple; an existing
+	 *  `/vocab` graph is left alone. */
 	async updateNamespaceVocabulary(baseIri: string, marked: boolean): Promise<void> {
 		this.assertSafeSparqlIri(baseIri, 'namespace base IRI');
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
@@ -5546,10 +5547,6 @@ export class SparqlConnector {
 			);
 			return;
 		}
-		const taken = await this.askQuery(
-			`${PREFIXES} ASK ${fromClause(graphs.schema)} { ?other <${NAMESPACE_VOCABULARY_PREDICATE_IRI}> true . FILTER(?other != <${baseIri}>) }`
-		);
-		if (taken) throw new Error('Another namespace is already the vocabulary namespace; unmark it first');
 		await this.executeUpdate(`
 			${PREFIXES}
 			${withGraph(graphs.schema)}
@@ -6172,19 +6169,27 @@ export class SparqlConnector {
 
 	// -- SKOS concepts of the core vocabulary (ontology-pipeline STORY-322) ----------------------
 
-	/** The base IRI of the namespace marked as the vocabulary namespace, or `null` when none is. */
-	async fetchVocabularyNamespace(): Promise<string | null> {
+	/** The base IRIs of every namespace marked as a vocabulary namespace (STORY-632: plural since any
+	 *  number of namespaces may carry the marker), `[]` when none are. */
+	async fetchVocabularyNamespaces(): Promise<string[]> {
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?ns ${fromClause(graphs.schema)} WHERE { ?ns <${NAMESPACE_VOCABULARY_PREDICATE_IRI}> true } LIMIT 1
+			SELECT ?ns ${fromClause(graphs.schema)} WHERE { ?ns <${NAMESPACE_VOCABULARY_PREDICATE_IRI}> true }
 		`);
-		return results.results.bindings[0]?.ns.value ?? null;
+		return results.results.bindings.map((b) => b.ns.value);
 	}
 
 	private vocabGraph(coreBaseIri: string): string {
 		this.assertSafeSparqlIri(coreBaseIri, 'core namespace base IRI');
 		return namespaceGraphs(coreBaseIri, { vocab: true }).vocab!;
+	}
+
+	/** `vocabGraph` for every base IRI (STORY-633), each through the same IRI-safety check. A concept/scheme's
+	 *  own IRI already encodes which of these graphs it came from (minted under its owning namespace's base
+	 *  IRI), so merging their rows needs no extra "which namespace" field. */
+	private vocabGraphs(coreBaseIris: string[]): string[] {
+		return coreBaseIris.map((b) => this.vocabGraph(b));
 	}
 
 	private today(): string {
@@ -6246,11 +6251,12 @@ export class SparqlConnector {
 		await this.executeUpdate(`${PREFIXES} ${del} ; ${insert}`);
 	}
 
-	async fetchConceptSchemes(coreBaseIri: string): Promise<ConceptScheme[]> {
-		const vocab = this.vocabGraph(coreBaseIri);
+	async fetchConceptSchemes(coreBaseIri: string | string[]): Promise<ConceptScheme[]> {
+		const vocabs = this.vocabGraphs(Array.isArray(coreBaseIri) ? coreBaseIri : [coreBaseIri]);
+		if (vocabs.length === 0) return [];
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?s ?p ?o ?lang ${fromClause(vocab)} WHERE {
+			SELECT ?s ?p ?o ?lang ${fromClause(...vocabs)} WHERE {
 				?s a <${SKOS.ConceptScheme}> .
 				?s ?p ?o .
 				FILTER(?p != rdf:type)
@@ -6421,11 +6427,12 @@ export class SparqlConnector {
 	}
 
 	/** Every business unit of the core vocabulary graph, by name. */
-	async fetchBusinessUnits(coreBaseIri: string): Promise<BusinessUnit[]> {
-		const vocab = this.vocabGraph(coreBaseIri);
+	async fetchBusinessUnits(coreBaseIri: string | string[]): Promise<BusinessUnit[]> {
+		const vocabs = this.vocabGraphs(Array.isArray(coreBaseIri) ? coreBaseIri : [coreBaseIri]);
+		if (vocabs.length === 0) return [];
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?u ?label ${fromClause(vocab)} WHERE {
+			SELECT ?u ?label ${fromClause(...vocabs)} WHERE {
 				?u a <${BUSINESS_UNIT_CLASS_IRI}> .
 				OPTIONAL { ?u rdfs:label ?label }
 			} ORDER BY LCASE(STR(?label)) ?u
@@ -6532,16 +6539,18 @@ export class SparqlConnector {
 	 *  read (one row per triple). `search` and `status` filter on the server, so a search reaches concepts
 	 *  that are not on the loaded page. */
 	async fetchConcepts(
-		coreBaseIri: string,
+		coreBaseIri: string | string[],
 		options: { limit?: number; offset?: number; schemeIri?: string; search?: string; status?: ConceptStatus } = {}
 	): Promise<{ concepts: Concept[]; hasMore: boolean }> {
-		const vocab = this.vocabGraph(coreBaseIri);
+		const bases = Array.isArray(coreBaseIri) ? coreBaseIri : [coreBaseIri];
+		const vocabs = this.vocabGraphs(bases);
+		if (vocabs.length === 0) return { concepts: [], hasMore: false };
 		const limit = Math.max(1, Math.min(options.limit ?? 200, 1000));
 		const offset = Math.max(0, options.offset ?? 0);
 		const filters = this.conceptFilterPatterns(options);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?c ?p ?o ?lang ${fromClause(vocab)} WHERE {
+			SELECT ?c ?p ?o ?lang ${fromClause(...vocabs)} WHERE {
 				{ SELECT ?c (MIN(LCASE(STR(?l))) AS ?sortKey) WHERE {
 					?c a <${SKOS.Concept}> . ${filters}
 					OPTIONAL { ?c <${SKOS.prefLabel}> ?l }
@@ -6599,7 +6608,7 @@ export class SparqlConnector {
 			}
 		}
 		if ([...byIri.values()].some((c) => c.authorityIri)) {
-			const names = new Map((await this.fetchBusinessUnits(coreBaseIri)).map((u) => [u.iri, u.label]));
+			const names = new Map((await this.fetchBusinessUnits(bases)).map((u) => [u.iri, u.label]));
 			for (const c of byIri.values()) if (c.authorityIri) c.authority = names.get(c.authorityIri) ?? c.authorityIri.split(/[#/]/).pop() ?? c.authorityIri;
 		}
 		const sortKey = (c: Concept) => c.prefLabels.map((l) => l.text.toLowerCase()).sort()[0] ?? '';
@@ -7007,7 +7016,7 @@ export class SparqlConnector {
 			ops.push('DELETE WHERE { ' + inGraph(`<${scheme}> <${DCT.modified}> ?old .`, vocab) + ' }');
 			ops.push('INSERT DATA { ' + inGraph(`<${scheme}> <${DCT.modified}> ${stamp} .`, vocab) + ' }');
 		}
-		if ((await this.fetchVocabularyNamespace()) !== coreBaseIri) {
+		if (!(await this.fetchVocabularyNamespaces()).includes(coreBaseIri)) {
 			throw new Error('The import goes into the vocabulary namespace; mark one on the Vocabulary page first');
 		}
 		await this.executeUpdate(`${PREFIXES} ${ops.join(' ;\n')}`);
@@ -7021,11 +7030,12 @@ export class SparqlConnector {
 	// -- Collections (skos-support STORY-409) -----------------------------------------------------
 
 	/** Every collection of the vocab graph with labels, kind and members (an ordered collection's in list order). */
-	async fetchCollections(coreBaseIri: string): Promise<SkosCollection[]> {
-		const vocab = this.vocabGraph(coreBaseIri);
+	async fetchCollections(coreBaseIri: string | string[]): Promise<SkosCollection[]> {
+		const vocabs = this.vocabGraphs(Array.isArray(coreBaseIri) ? coreBaseIri : [coreBaseIri]);
+		if (vocabs.length === 0) return [];
 		const base = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?c ?p ?o ?lang ${fromClause(vocab)} WHERE {
+			SELECT ?c ?p ?o ?lang ${fromClause(...vocabs)} WHERE {
 				VALUES ?kind { <${SKOS.Collection}> <${SKOS.OrderedCollection}> }
 				?c a ?kind .
 				?c ?p ?o .
@@ -7036,7 +7046,7 @@ export class SparqlConnector {
 		// The position of a list node is the number of nodes from the head up to it.
 		const lists = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?c ?m (COUNT(?mid) AS ?pos) ${fromClause(vocab)} WHERE {
+			SELECT ?c ?m (COUNT(?mid) AS ?pos) ${fromClause(...vocabs)} WHERE {
 				?c a <${SKOS.OrderedCollection}> ; <${SKOS.memberList}> ?head .
 				?head rdf:rest* ?mid .
 				?mid rdf:rest* ?n .

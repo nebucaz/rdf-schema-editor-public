@@ -88,3 +88,30 @@ describe('AddRelationModal (STORY-478)', () => {
 		expect(onClose).not.toHaveBeenCalled();
 	});
 });
+
+describe('AddRelationModal cross-namespace picker (STORY-637)', () => {
+	const domainConcept = concept('Bank', { iri: 'http://domain.example/vocab#Bank' });
+	const coreConcept = concept('Lender', { iri: 'http://core.example/vocab#Lender' });
+	const namespaces = [
+		{ baseIri: 'http://domain.example/vocab', prefix: 'dom' },
+		{ baseIri: 'http://core.example/vocab', prefix: 'core' }
+	];
+
+	it('labels a candidate from a different vocab namespace with that namespace', () => {
+		render(AddRelationModal, {
+			props: {
+				isOpen: true,
+				concept: domainConcept,
+				concepts: [domainConcept, coreConcept],
+				externals: [],
+				namespaces,
+				onAdd: vi.fn(async () => {}),
+				onClose: vi.fn()
+			}
+		});
+		const select = screen.getByLabelText('Related concept') as HTMLSelectElement;
+		const options = [...select.options].map((o) => o.textContent);
+		expect(options).toContain('Lender (core)');
+		expect(options).not.toContain('Bank (dom)');
+	});
+});

@@ -51,7 +51,7 @@ export function mergeKeptValues(
 }
 
 interface ConceptSource {
-	fetchVocabularyNamespace(): Promise<string | null>;
+	fetchVocabularyNamespaces(): Promise<string[]>;
 	fetchConcepts(
 		coreBaseIri: string,
 		options: { schemeIri?: string; limit?: number }
@@ -64,7 +64,8 @@ export async function conceptOptionEntries(
 	connector: ConceptSource,
 	field: { iri: string; valueSchemeIri?: string }
 ): Promise<[string, RelationTargetOption[]][]> {
-	const core = field.valueSchemeIri ? await connector.fetchVocabularyNamespace() : null;
+	// Interim: first marked namespace only, pending this field's own multi-namespace story.
+	const core = field.valueSchemeIri ? ((await connector.fetchVocabularyNamespaces())[0] ?? null) : null;
 	if (!core || !field.valueSchemeIri) return [[field.iri, []]];
 	const { concepts, hasMore } = await connector.fetchConcepts(core, { schemeIri: field.valueSchemeIri, limit: CONCEPT_OPTION_LIMIT });
 	const entries: [string, RelationTargetOption[]][] = [[field.iri, buildConceptOptions(concepts)]];

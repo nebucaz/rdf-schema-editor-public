@@ -9,21 +9,24 @@
 	interface Props {
 		isOpen: boolean;
 		schemes: ConceptScheme[];
+		/** The Vocabulary page's active namespace (STORY-634); the export is scoped to it (STORY-640). */
+		namespaceBaseIri: string;
 		onExport: (settings: ExportSettings) => void;
 		onClose: () => void;
 	}
 
-	let { isOpen, schemes, onExport, onClose }: Props = $props();
+	let { isOpen, schemes, namespaceBaseIri, onExport, onClose }: Props = $props();
 
 	let settings = $state<ExportSettings>({ ...DEFAULT_EXPORT_SETTINGS });
 	const turtleOnly = $derived(settings.format !== 'turtle');
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
+		const scoped = { ...settings, namespaceBaseIri };
 		onExport(
 			turtleOnly
-				? { ...settings, includeEditorialNotes: false, includeProjectPredicates: false, classExactMatch: false, includeShapes: false }
-				: { ...settings }
+				? { ...scoped, includeEditorialNotes: false, includeProjectPredicates: false, classExactMatch: false, includeShapes: false }
+				: scoped
 		);
 	}
 </script>

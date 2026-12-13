@@ -4,7 +4,7 @@ import { loadOpenChangeRequests, loadRecentChanges, loadVocabularyExtras } from 
 describe('loadVocabularyExtras (STORY-473)', () => {
 	it('reads governance, collections and schemes of the core namespace in parallel', async () => {
 		const connector = {
-			fetchVocabularyNamespace: vi.fn(async () => 'urn:core'),
+			fetchVocabularyNamespaces: vi.fn(async () => ['urn:core']),
 			fetchNamespaceGovernance: vi.fn(async () => ({ steward: 'sam', authority: '', maturity: 'pilot' as const, version: '1.0.0' })),
 			fetchCollections: vi.fn(async () => []),
 			fetchConceptSchemes: vi.fn(async () => [{ iri: 'urn:s' }])
@@ -12,17 +12,17 @@ describe('loadVocabularyExtras (STORY-473)', () => {
 		const extras = await loadVocabularyExtras(connector as never);
 		expect(extras.governance).toEqual({ namespaceIri: 'urn:core', steward: 'sam', authority: '', maturity: 'pilot', version: '1.0.0' });
 		expect(extras.schemes).toEqual([{ iri: 'urn:s' }]);
-		expect(connector.fetchVocabularyNamespace).toHaveBeenCalledTimes(1);
+		expect(connector.fetchVocabularyNamespaces).toHaveBeenCalledTimes(1);
 	});
 
 	it('is empty without a core namespace and sends no further request', async () => {
-		const connector = { fetchVocabularyNamespace: vi.fn(async () => null), fetchNamespaceGovernance: vi.fn(), fetchCollections: vi.fn(), fetchConceptSchemes: vi.fn() };
+		const connector = { fetchVocabularyNamespaces: vi.fn(async () => []), fetchNamespaceGovernance: vi.fn(), fetchCollections: vi.fn(), fetchConceptSchemes: vi.fn() };
 		expect(await loadVocabularyExtras(connector as never)).toEqual({ governance: null, collections: [], schemes: [] });
 		expect(connector.fetchNamespaceGovernance).not.toHaveBeenCalled();
 	});
 
 	it('rejects when a read fails, so the caller can show a local notice', async () => {
-		const connector = { fetchVocabularyNamespace: vi.fn(async () => { throw new Error('down'); }) };
+		const connector = { fetchVocabularyNamespaces: vi.fn(async () => { throw new Error('down'); }) };
 		await expect(loadVocabularyExtras(connector as never)).rejects.toThrow('down');
 	});
 });

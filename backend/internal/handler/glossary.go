@@ -14,7 +14,7 @@ import (
 
 // GlossaryService is what the handler needs from *glossary.Service.
 type GlossaryService interface {
-	Schemes(ctx context.Context) ([]glossary.Scheme, error)
+	Schemes(ctx context.Context, namespace string) ([]glossary.Scheme, error)
 	Concepts(ctx context.Context, f glossary.Filter) (glossary.Page, error)
 	Concept(ctx context.Context, id string) (glossary.Concept, error)
 }
@@ -83,13 +83,13 @@ func formatOf(w http.ResponseWriter, r *http.Request) (turtle, ok bool) {
 	return turtle, ok
 }
 
-// Schemes handles GET /glossary/schemes.
+// Schemes handles GET /glossary/schemes?namespace=.
 func (h *GlossaryHandler) Schemes(w http.ResponseWriter, r *http.Request) {
 	turtle, ok := formatOf(w, r)
 	if !ok {
 		return
 	}
-	schemes, err := h.svc.Schemes(r.Context())
+	schemes, err := h.svc.Schemes(r.Context(), r.URL.Query().Get("namespace"))
 	if err != nil {
 		glossaryFail(w, r, err)
 		return
@@ -112,7 +112,7 @@ func intParam(r *http.Request, name string) (int, error) {
 	return strconv.Atoi(raw)
 }
 
-// Concepts handles GET /glossary/concepts?scheme=&lang=&modifiedSince=&page=&pageSize=.
+// Concepts handles GET /glossary/concepts?namespace=&scheme=&lang=&modifiedSince=&page=&pageSize=.
 func (h *GlossaryHandler) Concepts(w http.ResponseWriter, r *http.Request) {
 	turtle, ok := formatOf(w, r)
 	if !ok {
@@ -127,7 +127,7 @@ func (h *GlossaryHandler) Concepts(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	res, err := h.svc.Concepts(r.Context(), glossary.Filter{
-		SchemeID: q.Get("scheme"), Lang: q.Get("lang"), ModifiedSince: q.Get("modifiedSince"), Page: page, PageSize: size,
+		Namespace: q.Get("namespace"), SchemeID: q.Get("scheme"), Lang: q.Get("lang"), ModifiedSince: q.Get("modifiedSince"), Page: page, PageSize: size,
 	})
 	if err != nil {
 		glossaryFail(w, r, err)

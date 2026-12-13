@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 const connector = vi.hoisted(() => ({
 	fetchScopedTurtlePair: vi.fn(),
 	fetchScopedTurtleForWorkspace: vi.fn(),
-	fetchVocabTurtle: vi.fn(async () => '<c> a skos:Concept .'),
+	fetchVocabTurtle: vi.fn(async (_base: string) => '<c> a skos:Concept .'),
 	fetchCatalogTurtleForClass: vi.fn(async () => ''),
 	saveScopedTurtle: vi.fn(async () => undefined)
 }));
@@ -109,6 +109,30 @@ describe('TriplesPanel tabs (triples-tabs STORY-601)', () => {
 			mount({ namespaces: ns(true), initialNamespaceBaseIri: `${NS}2` });
 			await screen.findByRole('tab', { name: 'Shapes' });
 			expect(screen.queryByRole('tab', { name: 'Vocab' })).toBeNull();
+		});
+	});
+
+	describe('Vocab tab, multi-namespace (STORY-643)', () => {
+		const twoVocabNamespaces = () => [
+			{ baseIri: NS, prefix: 'ex', vocabulary: true } as FetchedNamespace,
+			{ baseIri: `${NS}2`, prefix: 'dom', vocabulary: true } as FetchedNamespace
+		];
+
+		it('shows its own Vocab tab, scoped to its own graph, for each vocab-flagged namespace', async () => {
+			connector.fetchVocabTurtle.mockImplementation(async (base: string) =>
+				base === NS ? '<core> a skos:Concept .' : '<domain> a skos:Concept .'
+			);
+			mount({ namespaces: twoVocabNamespaces() });
+			await fireEvent.click(await screen.findByRole('tab', { name: 'Vocab' }));
+			await screen.findByDisplayValue('<core> a skos:Concept .');
+			expect(connector.fetchVocabTurtle).toHaveBeenCalledWith(NS);
+
+			await fireEvent.change(screen.getByRole('combobox', { name: 'Namespace' }), {
+				target: { value: `${NS}2` }
+			});
+			await screen.findByDisplayValue('<domain> a skos:Concept .');
+			expect(screen.getByRole('tab', { name: 'Vocab' })).toBeTruthy();
+			expect(connector.fetchVocabTurtle).toHaveBeenCalledWith(`${NS}2`);
 		});
 	});
 });

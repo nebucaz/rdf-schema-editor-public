@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { addAlternativeToConcept, deprecateConcept, loadAllConcepts, type VocabularyDeps } from './vocabulary-actions';
+import { addAlternativeToConcept, deprecateConcept, loadAllConcepts, loadAllConceptsAcrossNamespaces, type VocabularyDeps } from './vocabulary-actions';
 import type { Concept } from './skos-concept';
 
 const CORE = 'http://e/core';
@@ -94,7 +94,7 @@ describe('loadAllConcepts (STORY-324)', () => {
 
 	it('returns null when no namespace is marked as the vocabulary namespace', async () => {
 		const fetchConcepts = vi.fn();
-		expect(await loadAllConcepts({ fetchVocabularyNamespace: async () => null, fetchConcepts })).toBeNull();
+		expect(await loadAllConcepts({ fetchVocabularyNamespaces: async () => [], fetchConcepts })).toBeNull();
 		expect(fetchConcepts).not.toHaveBeenCalled();
 	});
 
@@ -103,7 +103,7 @@ describe('loadAllConcepts (STORY-324)', () => {
 			.fn()
 			.mockResolvedValueOnce({ concepts: page(2), hasMore: true })
 			.mockResolvedValueOnce({ concepts: page(1), hasMore: false });
-		const all = await loadAllConcepts({ fetchVocabularyNamespace: async () => CORE, fetchConcepts }, 2);
+		const all = await loadAllConcepts({ fetchVocabularyNamespaces: async () => [CORE], fetchConcepts }, 2);
 		expect(all).toHaveLength(3);
 		expect(fetchConcepts).toHaveBeenNthCalledWith(1, CORE, { limit: 2, offset: 0 });
 		expect(fetchConcepts).toHaveBeenNthCalledWith(2, CORE, { limit: 2, offset: 2 });
@@ -111,8 +111,33 @@ describe('loadAllConcepts (STORY-324)', () => {
 
 	it('stops after a page cap so a runaway vocabulary cannot loop', async () => {
 		const fetchConcepts = vi.fn(async () => ({ concepts: page(1), hasMore: true }));
-		const all = await loadAllConcepts({ fetchVocabularyNamespace: async () => CORE, fetchConcepts }, 1, 3);
+		const all = await loadAllConcepts({ fetchVocabularyNamespaces: async () => [CORE], fetchConcepts }, 1, 3);
 		expect(fetchConcepts).toHaveBeenCalledTimes(3);
 		expect(all).toHaveLength(3);
+	});
+});
+
+describe('loadAllConceptsAcrossNamespaces (STORY-636)', () => {
+	const GOV = 'http://e/gov';
+	const page = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => concept(`${prefix}:${i}`, `C${i}`));
+
+	it('merges every namespace\'s own concepts, with no cross-namespace contamination', async () => {
+		const fetchConcepts = vi.fn(async (core: string) =>
+			core === CORE ? { concepts: page(2, 'core'), hasMore: false } : { concepts: page(1, 'gov'), hasMore: false }
+		);
+		const all = await loadAllConceptsAcrossNamespaces(fetchConcepts, [CORE, GOV]);
+		expect(all.map((c) => c.iri).sort()).toEqual(['core:0', 'core:1', 'gov:0']);
+	});
+
+	it('is an empty list for an empty namespace list, without sending a request', async () => {
+		const fetchConcepts = vi.fn();
+		expect(await loadAllConceptsAcrossNamespaces(fetchConcepts, [])).toEqual([]);
+		expect(fetchConcepts).not.toHaveBeenCalled();
+	});
+
+	it('behaves identically to loadAllConcepts for a single namespace (regression)', async () => {
+		const fetchConcepts = vi.fn(async () => ({ concepts: page(2, 'core'), hasMore: false }));
+		const all = await loadAllConceptsAcrossNamespaces(fetchConcepts, [CORE]);
+		expect(all.map((c) => c.iri)).toEqual(['core:0', 'core:1']);
 	});
 });
