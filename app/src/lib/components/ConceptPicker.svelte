@@ -6,11 +6,11 @@
 	import {
 		conceptTitle,
 		filterConcepts,
-		primaryText,
 		findSimilarConcepts,
 		type Concept
 	} from '#lib/services/skos-concept.js';
 	import { appUrl } from '#lib/utils/urls.js';
+	import ConceptDefinitionBadge from './ConceptDefinitionBadge.svelte';
 
 	interface Props {
 		concepts: Concept[];
@@ -53,10 +53,15 @@
 			<p class="title">
 				Defined by <strong>{linked ? conceptTitle(linked) : localName(value)}</strong>
 				{#if linked && (linked.status === 'deprecated' || linked.status === 'retired')}<span class="hint">({linked.status})</span>{/if}
+				<ConceptDefinitionBadge
+					showWhenUnlinked={false}
+					unlinkedHint=""
+					linkedConceptIri={value}
+					definitions={linked?.definitions}
+					status={linked?.status}
+					replacementHint={replacement ? `Replaced by ${conceptTitle(replacement)}.` : undefined}
+				/>
 			</p>
-			{#if linked}
-				<p class="definition">{primaryText(linked.definitions) || 'This concept has no definition yet.'}</p>
-			{/if}
 			{#if replacement}
 				<p class="replacement">
 					Replaced by <strong>{conceptTitle(replacement)}</strong>.
@@ -82,10 +87,13 @@
 				</ul>
 			</div>
 		{/if}
-		<label>
-			{label}
-			<input type="search" bind:value={search} placeholder="Search the vocabulary" autocomplete="off" />
-		</label>
+		<div class="label-row">
+			<ConceptDefinitionBadge showWhenUnlinked={true} unlinkedHint="No vocabulary concept links this class yet." />
+			<label>
+				{label}
+				<input type="search" bind:value={search} placeholder="Search the vocabulary" autocomplete="off" />
+			</label>
+		</div>
 		{#if search.trim()}
 			{#if matches.length}
 				<ul class="results" role="listbox" aria-label="Matching concepts">
@@ -117,6 +125,16 @@
 		color: var(--color-text-muted);
 	}
 
+	.label-row {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.4rem;
+	}
+
+	.label-row label {
+		flex: 1;
+	}
+
 	input {
 		font-size: 0.95rem;
 		color: var(--color-text);
@@ -136,11 +154,6 @@
 		border: 1px solid var(--color-border);
 		border-radius: 6px;
 		padding: 0.5rem 0.65rem;
-	}
-
-	.definition {
-		color: var(--color-text-muted);
-		margin: 0.25rem 0;
 	}
 
 	.hint {

@@ -21,5 +21,5 @@ Every unmapped `kind` discovered from the connected Backstage instance.
 
 - [Backstage catalog sync](backstage-catalog-sync) — the discover/sync/regenerate flow this panel is
   part of.
-- [Entity Form](entity-form) — where a "Backstage kind" mapping can also be set/changed after the
-  class already exists.
+- [Entity Form](entity-form) — the class's regular create/edit dialog; it no longer offers a way to
+  change a "Backstage kind" mapping after the class already exists.

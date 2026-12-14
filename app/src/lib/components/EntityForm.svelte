@@ -397,15 +397,6 @@
 		<ColorSwatchPicker {color} onChange={(c) => (color = c)} disabled={fieldsLocked} />
 	</label>
 	<label>
-		Backstage kind
-		<input
-			type="text"
-			bind:value={backstageKind}
-			placeholder="Optional — e.g. Component"
-			disabled={fieldsLocked}
-		/>
-	</label>
-	<label>
 		Concept namespace{#if requireConceptNamespace}<span class="required-mark"> *</span>{/if}
 		<select bind:value={conceptNamespace} disabled={fieldsLocked}>
 			<option value="">

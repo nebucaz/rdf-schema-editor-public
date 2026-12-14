@@ -19,7 +19,8 @@ they only change what's drawn.
 
 A fourth button in the same group, shown only when a vocabulary namespace exists, toggles the
 "no concept" marker: a small crossed-out book icon and a dashed underline on the header of every
-class that has no vocabulary concept.
+class that has no vocabulary concept. It only governs that struck state — a class that *is* linked
+always shows its plain book icon (click through to the vocabulary entry) regardless of this toggle.
 
 ## Why toggle these off
 

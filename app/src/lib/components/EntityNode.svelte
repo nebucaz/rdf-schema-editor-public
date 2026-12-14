@@ -116,6 +116,7 @@
 	import { conceptSchemeStore } from '#lib/stores/concept-scheme-store.svelte.js';
 	import { appUrl } from '#lib/utils/urls.js';
 	import ConceptFieldRow from './ConceptFieldRow.svelte';
+	import ConceptDefinitionBadge from './ConceptDefinitionBadge.svelte';
 
 	let { data, selected }: NodeProps<EntityNodeType> = $props();
 
@@ -211,26 +212,11 @@
 	<Handle type="source" position={Position.Left} id="left-source" />
 	<div class="header" class:no-concept-header={noConceptBadge}>
 		<span class="name" title={data.classIri}>{data.name}</span>
-		{#if noConceptBadge}
-			<svg
-				class="no-concept"
-				xmlns="http://www.w3.org/2000/svg"
-				width="14"
-				height="14"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2.5"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				role="img"
-				aria-label="No vocabulary concept"
-			>
-				<title>No vocabulary concept defines this class. Link one in Edit.</title>
-				<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-				<path d="m3 3 18 18" />
-			</svg>
-		{/if}
+		<ConceptDefinitionBadge
+			showWhenUnlinked={noConceptBadge}
+			unlinkedHint="No vocabulary concept defines this class. Link one in Edit."
+			linkedConceptIri={data.definedByConcept}
+		/>
 		<div class="header-actions">
 			<NodeMenu entries={menuEntries} />
 		</div>
@@ -355,11 +341,6 @@
 	/* "No concept" marker: a dashed underline in the header text colour plus a small icon, so it costs no width. */
 	.header.no-concept-header {
 		border-bottom: 2px dashed currentColor;
-	}
-
-	.no-concept {
-		flex: 0 0 auto;
-		opacity: 0.9;
 	}
 
 	.name {

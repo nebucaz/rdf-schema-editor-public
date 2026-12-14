@@ -86,3 +86,40 @@ describe('ConceptPicker (STORY-325)', () => {
 		expect(screen.queryByRole('button', { name: /Retarget/ })).toBeNull();
 	});
 });
+
+describe('ConceptPicker — book badge (STORY-646)', () => {
+	it('shows the struck badge next to the search label while unlinked', () => {
+		render(ConceptPicker, { props: { concepts, value: '', onChange: () => {} } });
+		expect(screen.getByRole('img', { name: 'No vocabulary concept' })).toBeTruthy();
+	});
+
+	it("shows the unstruck badge, linking to the concept's vocabulary entry, once linked", () => {
+		render(ConceptPicker, { props: { concepts, value: 'urn:1', onChange: () => {} } });
+		const links = screen.getAllByRole('link');
+		const badgeLink = links.find((l) => l.getAttribute('href') === '/vocabulary?concept=urn%3A1');
+		expect(badgeLink).toBeTruthy();
+	});
+
+	it("shows every language of the linked concept's definitions in the badge's popover", () => {
+		const multiLang = [
+			c('urn:multi', 'Customer', {
+				definitions: [
+					{ text: 'A party that buys.', lang: 'en' },
+					{ text: 'Eine Partei, die kauft.', lang: 'de' }
+				]
+			}),
+			...concepts
+		];
+		render(ConceptPicker, { props: { concepts: multiLang, value: 'urn:multi', onChange: () => {} } });
+		const popover = document.querySelector('[role="tooltip"]');
+		expect(popover?.textContent).toContain('A party that buys. (en)');
+		expect(popover?.textContent).toContain('Eine Partei, die kauft. (de)');
+	});
+
+	it("carries the deprecated/retired concept's replacement hint into the badge's popover", () => {
+		const all = [c('urn:old', 'Client', { status: 'deprecated', replacedBy: 'urn:1' }), ...concepts];
+		render(ConceptPicker, { props: { concepts: all, value: 'urn:old', onChange: () => {} } });
+		const popover = document.querySelector('[role="tooltip"]');
+		expect(popover?.textContent).toContain('Replaced by Customer.');
+	});
+});

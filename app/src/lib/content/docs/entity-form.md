@@ -9,8 +9,6 @@ choosing **Edit** from an existing one's menu.
   class/individual offers to add the existing element to the canvas instead of creating a duplicate.
 - **Description** — free-text `rdfs:comment`, shown on the node when descriptions are visible.
 - **Color** — a custom header color for this node, overriding the namespace default.
-- **Backstage kind** — optional annotation used by [Backstage catalog sync](backstage-catalog-sync) to
-  map this class to a Backstage entity kind (e.g. `Component`).
 - **Concept namespace** — the target namespace Backstage sync should mint individuals of this class
   into. Only becomes *required* when the class is a direct subclass of the app's configured Catalog
   marker class (Settings). Shows whether the effective value is set directly on this class or
@@ -26,10 +24,12 @@ choosing **Edit** from an existing one's menu.
 - **Namespace** *(create mode only)* — which registered namespace mints this class's IRI.
 
 - **Defined by concept** *(shown once a vocabulary namespace exists)* — links the class to the term in the
-  [Vocabulary](vocabulary) that defines it. The definition is kept in the vocabulary and shown here read-only,
-  with a link to open it; the class keeps its own name. While you type the name of a new class, matching
-  concepts are suggested so you can link one instead of defining the same thing twice. A class has at most
-  one concept; several classes may share one.
+  [Vocabulary](vocabulary) that defines it. A book icon shows the link state: struck through while
+  unlinked, plain once linked. Hovering or focusing the plain book shows the concept's definition in
+  every language it has, with a link to open it in the Vocabulary; the class keeps its own name and
+  description either way. While you type the name of a new class, matching concepts are suggested so you
+  can link one instead of defining the same thing twice. A class has at most one concept; several classes
+  may share one.
 
 ## Notes
 
@@ -37,10 +37,14 @@ choosing **Edit** from an existing one's menu.
   updates the label.
 - **Save** either creates the class, or — if the typed name matched an existing element — adds that
   existing element to the canvas instead.
+- This form has no "Backstage kind" field — it's a [Backstage catalog sync](backstage-catalog-sync)
+  special case, not a general-purpose field. A class's existing `backstageKind` mapping (if any) is
+  untouched and still used by sync; it's just not visible or editable here for now.
 
 ## Related
 
 - [Entity Node](entity-node) — the canvas node this form creates/edits.
 - [Attribute Form](attribute-form) — for adding attributes once the class exists.
 - [The namespace & named-graph model](namespace-model) — what "namespace" and "concept namespace" mean.
-- [Backstage catalog sync](backstage-catalog-sync) — how "Backstage kind" is used.
+- [Backstage catalog sync](backstage-catalog-sync) — how "Backstage kind" is used; it is set via sync or
+  the Missing Concepts panel, not from this form.

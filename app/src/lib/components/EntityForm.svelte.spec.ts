@@ -165,6 +165,47 @@ describe('EntityForm — gate findings of the class (ontology-pipeline STORY-327
 	});
 });
 
+describe('EntityForm — Backstage kind hidden (STORY-644)', () => {
+	it('renders no Backstage kind field in create mode', () => {
+		setup();
+		expect(screen.queryByLabelText('Backstage kind')).toBeNull();
+		expect(screen.queryByPlaceholderText('Optional — e.g. Component')).toBeNull();
+	});
+
+	it('renders no Backstage kind field in edit mode either', () => {
+		render(EntityForm, {
+			props: {
+				mode: 'edit',
+				iri: `${CORE}#Person`,
+				initialName: 'Person',
+				initialBackstageKind: 'Component',
+				submitLabel: 'Save',
+				onSubmit: vi.fn().mockResolvedValue(undefined),
+				onCancel: vi.fn()
+			}
+		});
+		expect(screen.queryByLabelText('Backstage kind')).toBeNull();
+	});
+
+	it('still submits the pre-existing backstageKind unchanged, though it is no longer shown', async () => {
+		const onSubmit = vi.fn().mockResolvedValue(undefined);
+		render(EntityForm, {
+			props: {
+				mode: 'edit',
+				iri: `${CORE}#Person`,
+				initialName: 'Person',
+				initialBackstageKind: 'Component',
+				submitLabel: 'Save',
+				onSubmit,
+				onCancel: vi.fn()
+			}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		// args: name, description, color, namespaceBaseIri, backstageKind, conceptNamespace, subclassAttributeValues, definedByConcept
+		expect(onSubmit.mock.calls[0][4]).toBe('Component');
+	});
+});
+
 describe('EntityForm — disjoint classes (ontologist STORY-504)', () => {
 	const cat: NameableEntity = { iri: `${CORE}#Cat`, label: 'Cat', kind: 'class' };
 	const dog: NameableEntity = { iri: `${CORE}#Dog`, label: 'Dog', kind: 'class' };

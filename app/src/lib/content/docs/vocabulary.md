@@ -82,7 +82,7 @@ A scheme groups concepts. Each scheme has a **scope record**: its purpose, the d
 
 A class points to the concept that defines it (`rse:definedByConcept`), stored with the class in its own namespace. In the class form, search the vocabulary under *Defined by concept*, or pick one of the concepts suggested while you name a new class. A class never has two: choosing another replaces the link.
 
-When a vocabulary namespace exists, classes without a concept carry a small **no concept** badge on the canvas. Turn the badge off with the book button in the canvas toolbar; it is not shown at all while no vocabulary namespace exists. Deleting a concept that classes still point to is refused until you deprecate it instead or confirm the removal of those links.
+When a vocabulary namespace exists, every class carries the same small book icon the class form uses, struck through for a class without a concept and plain once one is linked; clicking a linked class's book opens its vocabulary entry. Turn the struck "no concept" state off with the book button in the canvas toolbar; it is not shown at all while no vocabulary namespace exists. The canvas icon is link-only — unlike the class form's, hovering it does not show the definition, since reading that would cost a request the canvas load otherwise avoids. Deleting a concept that classes still point to is refused until you deprecate it instead or confirm the removal of those links.
 
 ## Promoting a concept to a class
 
