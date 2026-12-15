@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { namespaceGraphs, DEFAULT_NAMESPACE_BASE_IRI, SCHEMA_NAMESPACE, SHAPES_NAMESPACE } from './config';
+import {
+	namespaceGraphs,
+	namespaceOfVocabGraph,
+	DEFAULT_NAMESPACE_BASE_IRI,
+	SCHEMA_NAMESPACE,
+	SHAPES_NAMESPACE
+} from './config';
 
 describe('namespaceGraphs (STORY-025)', () => {
 	it('derives instances/schema/shapes/catalog graphs from a base IRI with no trailing slash', () => {
@@ -45,6 +51,22 @@ describe('namespaceGraphs (STORY-025)', () => {
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
 		expect(`${graphs.schema}#`).toBe(SCHEMA_NAMESPACE);
 		expect(`${graphs.shapes}#`).toBe(SHAPES_NAMESPACE);
+	});
+});
+
+describe('namespaceOfVocabGraph (move-concept STORY-650)', () => {
+	it('strips the /vocab suffix back to the owning namespace base IRI', () => {
+		expect(namespaceOfVocabGraph('http://example.org/core/vocab')).toBe('http://example.org/core');
+	});
+
+	it('is the exact inverse of namespaceGraphs(base, { vocab: true }).vocab', () => {
+		const base = 'https://example.org/gov';
+		expect(namespaceOfVocabGraph(namespaceGraphs(base, { vocab: true }).vocab!)).toBe(base);
+	});
+
+	it('returns null for a graph IRI that is not a /vocab graph', () => {
+		expect(namespaceOfVocabGraph('http://example.org/core/schema')).toBeNull();
+		expect(namespaceOfVocabGraph('http://example.org/core')).toBeNull();
 	});
 });
 

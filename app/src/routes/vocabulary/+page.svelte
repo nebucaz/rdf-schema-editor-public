@@ -20,7 +20,9 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import MergeConceptDialog from '#lib/components/MergeConceptDialog.svelte';
 	import PromoteConceptDialog from '#lib/components/PromoteConceptDialog.svelte';
+	import MoveConceptDialog from '#lib/components/MoveConceptDialog.svelte';
 	import type { MergePlan } from '#lib/services/concept-merge.js';
+	import type { IncomingReference, MovePlan } from '#lib/services/concept-move.js';
 	import { planEnumeratedClass } from '#lib/services/concept-to-class.js';
 	import VocabularySchemesTab from '#lib/components/VocabularySchemesTab.svelte';
 	import VocabularyTabs from '#lib/components/VocabularyTabs.svelte';
@@ -111,6 +113,13 @@
 	let promoting = $state<Concept | null>(null);
 	/** The duplicate being merged, with the classes that point at it. */
 	let merging = $state<{ concept: Concept; classLinks: { classIri: string; label: string }[] } | null>(null);
+	/** The concept being moved, with the data `planMoveConcept` needs to classify what points at it. */
+	let moving = $state<{
+		concept: Concept;
+		classes: { iri: string; label: string }[];
+		conceptPropertyIris: string[];
+		incomingReferences: IncomingReference[];
+	} | null>(null);
 	/** `null` = closed; otherwise the proposals of the open backfill review. */
 	let backfill = $state<{ proposals: BackfillProposal[]; concepts: Concept[] } | null>(null);
 	let confirmingDelete = $state<{ iri: string; linkedClasses: string[]; narrower: string[]; collections: string[] } | null>(null);
@@ -365,6 +374,39 @@
 		selectedIri = plan.survivor;
 		await load();
 		await log(entry);
+	}
+
+	async function openMove(concept: Concept) {
+		await act(async () => {
+			const [schema, incomingReferences] = await Promise.all([
+				schemaStore.ensureLoaded('schema'),
+				sparqlConnector.fetchIncomingReferences(concept.iri)
+			]);
+			moving = {
+				concept,
+				classes: schema.classes.map((k) => ({ iri: k.iri, label: k.label })),
+				conceptPropertyIris: (schema.conceptProperties ?? []).map((p) => p.iri),
+				incomingReferences
+			};
+		});
+	}
+
+	/** Applies the move, then switches the active namespace to the target and selects the concept there
+	 *  (`switchNamespace`'s own URL/reload logic, done inline so the new IRI can be selected once that
+	 *  reload actually lands — a bare `switchNamespace` call races the concept selection against it). */
+	async function confirmMove(plan: MovePlan) {
+		if (!moving) return;
+		const title = conceptTitle(moving.concept);
+		const newIri = await sparqlConnector.moveConcept(plan);
+		schemaStore.invalidate();
+		moving = null;
+		selectedIri = null;
+		const nextListState = patchListState(listState, { scheme: '', q: '', status: '' });
+		const params = withNamespaceParam(page.url.searchParams, plan.targetNamespaceBaseIri, vocabNamespaces[0]?.baseIri ?? null);
+		void goto(listStateHref(stripBase(page.url.pathname), params, nextListState), { replace: true, reset: false });
+		await load(plan.targetNamespaceBaseIri);
+		selectedIri = newIri;
+		await log({ kind: 'change', summary: `Moved concept "${title}" to another namespace`, term: newIri, changeKind: 'other' });
 	}
 
 	/** Reads the classes and every concept, then proposes a concept for each unlinked class. */
@@ -681,6 +723,11 @@
 						{#if selected.status !== 'retired'}
 							<button type="button" onclick={() => openMerge(selected)}>Merge into…</button>
 						{/if}
+						{#if vocabNamespaces.some((n) => n.baseIri !== core)}
+							<button type="button" onclick={() => openMove(selected)}>Move to namespace…</button>
+						{:else}
+							<button type="button" disabled title="No other vocabulary namespace exists to move this concept to">Move to namespace…</button>
+						{/if}
 						<button type="button" class="danger" onclick={() => remove(selected)}>Delete</button>
 					</div>
 					{#if confirmingDelete && confirmingDelete.iri === selected.iri}
@@ -797,6 +844,23 @@
 			classLinks={merging.classLinks}
 			onConfirm={confirmMerge}
 			onCancel={() => (merging = null)}
+		/>
+	{/if}
+</Modal>
+
+<Modal isOpen={moving !== null} title="Move concept" onClose={() => (moving = null)} maxWidth="620px" dismissible={false}>
+	{#if moving && core}
+		<MoveConceptDialog
+			concept={moving.concept}
+			{concepts}
+			classes={moving.classes}
+			conceptPropertyIris={moving.conceptPropertyIris}
+			{collections}
+			incomingReferences={moving.incomingReferences}
+			currentNamespaceBaseIri={core}
+			namespaces={vocabNamespaces}
+			onConfirm={confirmMove}
+			onCancel={() => (moving = null)}
 		/>
 	{/if}
 </Modal>

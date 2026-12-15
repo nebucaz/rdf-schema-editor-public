@@ -140,6 +140,14 @@ export function namespaceGraphs(baseIri: string, options?: { vocab?: boolean }):
 	};
 }
 
+/** The reverse of `namespaceGraphs(base, { vocab: true }).vocab` (move-concept STORY-650): given a
+ *  graph IRI, returns its owning namespace's base IRI if it is a `/vocab` graph, else `null` — used
+ *  to report a `skos:Concept` row's owning namespace instead of the raw vocab graph it was found in. */
+export function namespaceOfVocabGraph(graphIri: string): string | null {
+	const suffix = '/vocab';
+	return graphIri.endsWith(suffix) ? graphIri.slice(0, -suffix.length) : null;
+}
+
 const DEFAULT_GRAPHS = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
 
 /**

@@ -7,9 +7,16 @@
  * colocated `*.spec.ts` convention).
  */
 import { appUrl } from '#lib/utils/urls.js';
+import { SKOS } from '#lib/utils/iri.js';
 
 /** The "Filter by class" facet value that selects individuals without any class (`?class=` in the URL). */
 export const UNCLASSIFIED_FACET = 'urn:rse:unclassified';
+
+/** The "Filter by class" facet value that selects `skos:Concept` individuals (move-concept STORY-650)
+ *  — literally the SKOS `Concept` IRI itself (unlike `UNCLASSIFIED_FACET`'s made-up `urn:`, there's a
+ *  real `rdf:type` to match), which is also exactly what `searchIndividuals` binds `?type` to for a
+ *  concept row, so no extra translation is needed anywhere this value flows through. */
+export const CONCEPT_FACET = SKOS.Concept;
 
 export interface IdentitySearchUrlParams {
 	query: string;

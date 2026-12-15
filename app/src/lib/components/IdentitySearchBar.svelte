@@ -8,7 +8,7 @@
 	 */
 	import type { FetchedClass, FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import { untrack } from 'svelte';
-	import { UNCLASSIFIED_FACET } from '#lib/utils/identity-search-url.js';
+	import { UNCLASSIFIED_FACET, CONCEPT_FACET } from '#lib/utils/identity-search-url.js';
 
 	export interface IdentityFacetValues {
 		query: string;
@@ -152,6 +152,7 @@
 		>
 			<option value="">Any class</option>
 			<option value={UNCLASSIFIED_FACET}>Unclassified (no class)</option>
+			<option value={CONCEPT_FACET}>Concept</option>
 			{#each sortedClasses as c (c.iri)}
 				<option value={c.iri}>{classOptionLabel(c)}</option>
 			{/each}

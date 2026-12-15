@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import IdentitySearchBar from './IdentitySearchBar.svelte';
-import { UNCLASSIFIED_FACET } from '#lib/utils/identity-search-url.js';
+import { UNCLASSIFIED_FACET, CONCEPT_FACET } from '#lib/utils/identity-search-url.js';
 
 const base = {
 	query: '',
@@ -59,5 +59,21 @@ describe('IdentitySearchBar live search for Unclassified', () => {
 		await fireEvent.input(input(), { target: { value: 'Bulk ' } });
 		await rerender({ values: { ...base, classIri: UNCLASSIFIED_FACET, query: 'Bulk' } });
 		expect(input().value).toBe('Bulk ');
+	});
+});
+
+describe('IdentitySearchBar — Concept class facet (move-concept STORY-650)', () => {
+	it('offers a Concept option in the class dropdown, alongside Unclassified', () => {
+		setup();
+		const option = screen.getByRole('option', { name: 'Concept' }) as HTMLOptionElement;
+		expect(option.value).toBe(CONCEPT_FACET);
+	});
+
+	it('selecting Concept and searching round-trips CONCEPT_FACET through onSearch', async () => {
+		const onSearch = setup();
+		const select = screen.getByLabelText('Filter by class') as HTMLSelectElement;
+		await fireEvent.change(select, { target: { value: CONCEPT_FACET } });
+		expect(onSearch).toHaveBeenCalledTimes(1);
+		expect(onSearch.mock.calls[0][0]).toMatchObject({ classIri: CONCEPT_FACET });
 	});
 });

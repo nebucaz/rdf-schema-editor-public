@@ -21,6 +21,8 @@
 	} from '#lib/utils/resource-page-format.js';
 	import { resolveClassColor, type ClassHierarchyIndex } from '#lib/utils/namespace-color.js';
 	import { contrastTextColor } from '#lib/utils/contrast.js';
+	import { SKOS } from '#lib/utils/iri.js';
+	import { appUrl } from '#lib/utils/urls.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import IdentityNeighborhoodGraph from '#lib/components/IdentityNeighborhoodGraph.svelte';
 	import IdentityEditDialog from '#lib/components/IdentityEditDialog.svelte';
@@ -235,6 +237,10 @@
 	});
 
 	const header = $derived(page ? deriveResourceHeader(iri, page.outgoing) : null);
+	// A concept is edited on /vocabulary, never through MemberForm — it has no schema-derived
+	// attributes/relationFields for that form to assume (move-concept STORY-651).
+	const isConcept = $derived(header?.typeIris.includes(SKOS.Concept) ?? false);
+	const vocabularyEditUrl = $derived(appUrl(`/vocabulary?tab=concepts&concept=${encodeURIComponent(iri)}`));
 	const split = $derived(page ? splitOutgoingTriples(page.outgoing) : null);
 	const propertyRows = $derived(split ? buildPropertyRows(split.literalTriples) : []);
 
@@ -327,19 +333,23 @@
 					<button type="button" class="explore-btn" onclick={() => (isExploring = true)}>
 						Explore
 					</button>
-					<button type="button" class="edit-btn" onclick={() => (editOpen = true)}>
-						Edit
-					</button>
-					<button
-						type="button"
-						class="delete-btn"
-						onclick={() => {
-							deleteError = null;
-							isDeleteConfirmOpen = true;
-						}}
-					>
-						Delete
-					</button>
+					{#if isConcept}
+						<a class="vocabulary-link" href={vocabularyEditUrl}>Edit in Vocabulary</a>
+					{:else}
+						<button type="button" class="edit-btn" onclick={() => (editOpen = true)}>
+							Edit
+						</button>
+						<button
+							type="button"
+							class="delete-btn"
+							onclick={() => {
+								deleteError = null;
+								isDeleteConfirmOpen = true;
+							}}
+						>
+							Delete
+						</button>
+					{/if}
 				</div>
 			</div>
 			{#if header.typeIris.length > 0}
@@ -712,6 +722,22 @@
 	}
 
 	.edit-btn:hover {
+		background: var(--color-accent);
+		color: var(--color-bg-secondary);
+	}
+
+	.vocabulary-link {
+		flex-shrink: 0;
+		padding: 0.3rem 0.75rem;
+		border: 1px solid var(--color-accent);
+		border-radius: 6px;
+		background: transparent;
+		color: var(--color-accent);
+		font-size: 0.82rem;
+		text-decoration: none;
+	}
+
+	.vocabulary-link:hover {
 		background: var(--color-accent);
 		color: var(--color-bg-secondary);
 	}

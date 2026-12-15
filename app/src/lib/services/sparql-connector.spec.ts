@@ -71,7 +71,9 @@ import {
 	distributionIri,
 	splitDatasetIri,
 	SYNC_SOURCE_PREDICATE_IRI,
-	SYNC_STATUS_PREDICATE_IRI
+	SYNC_STATUS_PREDICATE_IRI,
+	SKOS,
+	conceptIri
 } from '../utils/iri';
 import { DEFAULT_NAMESPACE_BASE_IRI, SCHEMA_GRAPH, namespaceGraphs } from '../config';
 import { RDF, RDFS, OWL, SH, DCAT, DCT, PROV, parseTurtle } from './turtle';
@@ -8896,7 +8898,9 @@ describe('SparqlConnector — searchIndividuals (STORY-115)', () => {
 		const connector = new SparqlConnector('/api/sparql');
 		await connector.searchIndividuals({ namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI });
 
-		expect(queries[0]).toContain(`FILTER(?ig = <${DEFAULT_NAMESPACE_BASE_IRI}>)`);
+		expect(queries[0]).toContain(
+			`FILTER(?ig = <${DEFAULT_NAMESPACE_BASE_IRI}> || ?ig = <${namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI, { vocab: true }).vocab}>)`
+		);
 
 		await expect(connector.searchIndividuals({ namespaceBaseIri: '<bad>' })).rejects.toThrow(
 			/Invalid namespace base IRI/
@@ -9012,6 +9016,141 @@ describe('SparqlConnector — searchIndividuals (STORY-115)', () => {
 		const page = await connector.searchIndividuals({});
 
 		expect(page.results[0].label).toBe(extractLocalName(alice));
+	});
+
+	// -- Concepts visible in search (move-concept STORY-649) -------------------------------------
+
+	const vocabBase = 'https://example.org/vocab-ns';
+	const concept = conceptIri('Bank', 'finance', vocabBase);
+
+	function conceptBinding(overrides: Partial<Record<string, { type: string; value: string }>> = {}): SparqlBinding {
+		return {
+			i: { type: 'uri', value: concept },
+			type: { type: 'uri', value: SKOS.Concept },
+			label: { type: 'literal', value: 'Bank' },
+			ig: { type: 'uri', value: namespaceGraphs(vocabBase, { vocab: true }).vocab! },
+			...overrides
+		};
+	}
+
+	it('a skos:Concept individual appears in results, labelled with its skos:prefLabel (STORY-649)', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([conceptBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.searchIndividuals({});
+
+		expect(queries[0]).toContain(`?i a <${SKOS.Concept}>`);
+		expect(queries[0]).toContain(`<${SKOS.prefLabel}>`);
+		expect(page.results).toEqual([
+			{
+				iri: concept,
+				label: 'Bank',
+				classIri: SKOS.Concept,
+				// Mapped back to the owning namespace's base IRI, not the raw /vocab graph (STORY-650).
+				namespaceBaseIri: vocabBase,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it('a concept with no skos:prefLabel falls back to rdfs:label, then to extractLocalName (STORY-649)', async () => {
+		const { fn } = mockSearchIndividualsFetch([
+			conceptBinding({ label: undefined as unknown as SparqlBinding['label'] })
+		]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.searchIndividuals({});
+
+		expect(page.results[0].label).toBe(extractLocalName(concept));
+	});
+
+	it('does not add an extra request when searching for concepts — a single query still runs (STORY-649)', async () => {
+		const { fn } = mockSearchIndividualsFetch([aliceBinding(), conceptBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.searchIndividuals({});
+
+		expect(fn).toHaveBeenCalledTimes(1);
+	});
+
+	it('the concept branch matches skos:Concept exactly, so a scheme/collection is never pulled in as a side effect (STORY-649)', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([aliceBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.searchIndividuals({});
+
+		expect(queries[0]).not.toContain(SKOS.ConceptScheme);
+		expect(queries[0]).not.toContain(SKOS.Collection);
+	});
+
+	it('a repository with no vocabulary-owning namespace still runs the one search query with no error (STORY-649)', async () => {
+		const { fn } = mockSearchIndividualsFetch([aliceBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.searchIndividuals({});
+
+		expect(fn).toHaveBeenCalledTimes(1);
+		expect(page.results).toEqual([
+			{ iri: alice, label: 'Alice', classIri: personClass, namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI, syncSource: null, syncStatus: null }
+		]);
+	});
+
+	// -- Namespace facet recognizes concepts (move-concept STORY-650) ----------------------------
+
+	it('reports a concept row\'s namespaceBaseIri as the owning namespace, not the raw /vocab graph (STORY-650)', async () => {
+		const { fn } = mockSearchIndividualsFetch([conceptBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.searchIndividuals({});
+
+		expect(page.results[0].namespaceBaseIri).toBe(vocabBase);
+	});
+
+	it('filtering by a vocabulary-owning namespace also matches that namespace\'s /vocab graph (STORY-650)', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([conceptBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.searchIndividuals({ namespaceBaseIri: vocabBase });
+
+		expect(queries[0]).toContain(`<${vocabBase}>`);
+		expect(queries[0]).toContain(`<${namespaceGraphs(vocabBase, { vocab: true }).vocab}>`);
+	});
+
+	it('filtering by a namespace with no /vocab graph behaves exactly as before — no error, no concepts (STORY-650)', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([aliceBinding()]);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.searchIndividuals({ namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI });
+
+		expect(queries[0]).toContain(`FILTER(?ig = <${DEFAULT_NAMESPACE_BASE_IRI}>`);
+		expect(page.results).toEqual([
+			{ iri: alice, label: 'Alice', classIri: personClass, namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI, syncSource: null, syncStatus: null }
+		]);
+	});
+
+	it('loadMore pagination returns concepts consistently across pages, mixed with schema individuals (STORY-649)', async () => {
+		const page1 = mockSearchIndividualsFetch([aliceBinding(), conceptBinding()]);
+		vi.stubGlobal('fetch', page1.fn);
+		const connector = new SparqlConnector('/api/sparql');
+		const firstPage = await connector.searchIndividuals({ limit: 2, offset: 0 });
+		expect(firstPage.results.map((r) => r.iri)).toEqual([alice, concept]);
+
+		vi.unstubAllGlobals();
+		const bob2 = individualIri(personClass, 'Carol');
+		const page2 = mockSearchIndividualsFetch([aliceBinding({ i: { type: 'uri', value: bob2 } })]);
+		vi.stubGlobal('fetch', page2.fn);
+		const secondPage = await connector.searchIndividuals({ limit: 2, offset: 2 });
+		expect(secondPage.results.map((r) => r.iri)).toEqual([bob2]);
+		expect(secondPage.results.some((r) => r.iri === alice || r.iri === concept)).toBe(false);
 	});
 });
 
@@ -9468,6 +9607,46 @@ describe('SparqlConnector — fetchResourcePage (STORY-116)', () => {
 		const page = await connector.fetchResourcePage(alice);
 
 		expect(page).toEqual({ iri: alice, outgoing: [], incoming: [] });
+	});
+});
+
+describe('SparqlConnector — fetchIncomingReferences (move-concept STORY-652)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const personClass = classIri('Person');
+	const alice = individualIri(personClass, 'Alice');
+	const bob = individualIri(personClass, 'Bob');
+	const knows = propertyIri(personClass, 'knows');
+
+	it('validates the target IRI via assertSafeSparqlIri before issuing any request', async () => {
+		const { fn } = mockResourcePageFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await expect(connector.fetchIncomingReferences('not a safe iri')).rejects.toThrow(/Invalid resource IRI/);
+		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it('returns the expected subject/predicate pairs against a mocked response, dropping the labels', async () => {
+		const { fn } = mockResourcePageFetch({
+			incoming: [
+				{ s: { type: 'uri', value: bob }, p: { type: 'uri', value: knows }, sLabel: { type: 'literal', value: 'Bob' } }
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const refs = await connector.fetchIncomingReferences(alice);
+
+		expect(refs).toEqual([{ subjectIri: bob, predicateIri: knows }]);
+	});
+
+	it('an IRI with no incoming triples returns an empty array', async () => {
+		const { fn } = mockResourcePageFetch({ incoming: [] });
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		expect(await connector.fetchIncomingReferences(alice)).toEqual([]);
 	});
 });
 
@@ -10601,12 +10780,12 @@ describe('SparqlConnector — searchIndividuals and Unclassified individuals (in
 		return queries;
 	}
 
-	it('an unfiltered search returns typed individuals only', async () => {
+	it('an unfiltered search returns typed individuals (and concepts, STORY-649) only, never the untyped branch', async () => {
 		const queries = capture();
 		await new SparqlConnector('/api/sparql').searchIndividuals({ query: 'Unclassified' });
-		expect(queries[0]).not.toContain('UNION');
 		expect(queries[0]).not.toContain('FILTER NOT EXISTS { ?i rdf:type ?t }');
 		expect(queries[0]).toContain('?type a owl:Class');
+		expect(queries[0]).toContain('UNION');
 	});
 
 	it('unclassified: true searches only the untyped branch', async () => {
@@ -10630,7 +10809,7 @@ describe('SparqlConnector — searchIndividuals and Unclassified individuals (in
 		const c = new SparqlConnector('/api/sparql');
 		await c.searchIndividuals({ classIris: ['urn:C'] });
 		await c.searchIndividuals({ query: 'abc', matchAllStringProperties: true });
-		expect(queries.every((q) => !q.includes('UNION'))).toBe(true);
+		expect(queries.every((q) => !q.includes('FILTER NOT EXISTS { ?i rdf:type ?t }'))).toBe(true);
 	});
 });
 

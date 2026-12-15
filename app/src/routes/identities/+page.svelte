@@ -30,6 +30,7 @@
 	import { isUnclassifiedQueryTooShort, keysetAfter } from '#lib/utils/unclassified-search.js';
 	import {
 		UNCLASSIFIED_FACET,
+		CONCEPT_FACET,
 		PushedSearches,
 		buildIdentitySearchUrl,
 		createSearchSequence,
@@ -183,7 +184,9 @@
 
 	function openAddIdentityModal() {
 		const classIriValue = lastFacets.classIri;
-		if (!classIriValue || classIriValue === UNCLASSIFIED_FACET) return;
+		// Neither sentinel is a real schema class: Unclassified has no class to add one for, and a
+		// concept is created/edited on /vocabulary, never through MemberForm (STORY-651).
+		if (!classIriValue || classIriValue === UNCLASSIFIED_FACET || classIriValue === CONCEPT_FACET) return;
 		addIdentityClassIri = classIriValue;
 	}
 
@@ -278,6 +281,8 @@
 	 *  supertype `rdf:type` triples itself). `undefined` when no class facet is selected. */
 	function expandClassFacet(classIriValue: string | null): string[] | undefined {
 		if (!classIriValue || classIriValue === UNCLASSIFIED_FACET) return undefined;
+		// A concept is never a subClassOf node, so there is no closure to compute (move-concept STORY-650).
+		if (classIriValue === CONCEPT_FACET) return [CONCEPT_FACET];
 		const childrenBySuper = new Map<string, string[]>();
 		for (const { sub, super: superIri } of subClassOf) {
 			const children = childrenBySuper.get(superIri) ?? [];
@@ -487,8 +492,8 @@
 		<button
 			type="button"
 			class="add-identity-btn"
-			disabled={!lastFacets.classIri || lastFacets.classIri === UNCLASSIFIED_FACET}
-			title={lastFacets.classIri && lastFacets.classIri !== UNCLASSIFIED_FACET ? 'Add a new identity for this class' : 'Select a class to add an identity'}
+			disabled={!lastFacets.classIri || lastFacets.classIri === UNCLASSIFIED_FACET || lastFacets.classIri === CONCEPT_FACET}
+			title={lastFacets.classIri && lastFacets.classIri !== UNCLASSIFIED_FACET && lastFacets.classIri !== CONCEPT_FACET ? 'Add a new identity for this class' : 'Select a class to add an identity'}
 			onclick={() => void openAddIdentityModal()}
 		>
 			+ Add identity

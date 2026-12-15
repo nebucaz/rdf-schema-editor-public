@@ -3,7 +3,8 @@ import {
 	buildIdentitySearchUrl,
 	createSearchSequence,
 	parseIdentitySearchParams,
-	PushedSearches
+	PushedSearches,
+	CONCEPT_FACET
 } from './identity-search-url';
 
 describe('parseIdentitySearchParams', () => {
@@ -36,6 +37,12 @@ describe('parseIdentitySearchParams', () => {
 		const parsed = parseIdentitySearchParams('?q=alice');
 		expect(parsed.classIri).toBeNull();
 		expect(parsed.node).toBeNull();
+	});
+
+	it('round-trips CONCEPT_FACET through the URL the same way any other classIri value does (STORY-650)', () => {
+		const url = buildIdentitySearchUrl({ classIri: CONCEPT_FACET });
+		const search = url.slice(url.indexOf('?'));
+		expect(parseIdentitySearchParams(search).classIri).toBe(CONCEPT_FACET);
 	});
 });
 

@@ -44,6 +44,7 @@ import {
 import type { Snapshot, SnapshotDiff } from './impact-assessment';
 import { CHANGE_KINDS, type ChangeKind } from './change-log';
 import type { MergePlan } from './concept-merge';
+import type { MovePlan } from './concept-move';
 import { EMPTY_GOVERNANCE, MATURITY_LEVELS, validateGovernance, type Governance, type MaturityLevel } from './governance';
 import { requestActivity } from '#lib/stores/request-activity.svelte.js';
 import { nameableEntitiesFromSchema, dedupeByIri } from './addable-elements';
@@ -200,6 +201,7 @@ import {
 import {
 	DEFAULT_NAMESPACE_BASE_IRI,
 	namespaceGraphs,
+	namespaceOfVocabGraph,
 	SCHEMA_GRAPH,
 	type NamespaceGraphs
 } from '#lib/config.js';
@@ -6937,6 +6939,71 @@ export class SparqlConnector {
 		await this.executeUpdate(`${PREFIXES} ${ops.join(' ;\n')}`);
 	}
 
+	// -- Move (move-concept STORY-653) ------------------------------------------------------------
+
+	/** Applies a `MovePlan` (STORY-652) in ONE update: the concept's own triples relocate verbatim into
+	 *  the target namespace's `/vocab` graph under a freshly minted IRI (the same `conceptIri` minting,
+	 *  called with the target's base IRI instead of the source's); every rewrite list in the plan is
+	 *  retargeted from the old IRI to the new one wherever it actually lives (`GRAPH ?g`, never assumed
+	 *  to be the source vocab graph — a class link lives in the class's own schema graph, a concept
+	 *  property value in an instances graph, and a concept relation can already cross namespaces,
+	 *  STORY-637/638); and the old IRI is left with no triples anywhere — not even a tombstone, unlike
+	 *  `mergeConcepts`'s duplicate: a moved concept isn't superseded by another, only relocated. Saved
+	 *  Workbench queries/reports are a deliberate, documented exception (`research.md`, `plan.md`'s ADR
+	 *  table): a filter on the old concept IRI inside a `SavedQuery.model` JSON blob is a string, not an
+	 *  RDF triple, and this method never searches or rewrites it. */
+	async moveConcept(plan: MovePlan): Promise<string> {
+		if (plan.error) throw new Error(plan.error);
+		const oldIri = this.checked(plan.concept, 'concept IRI');
+		const newIri = this.checked(plan.newIri, 'concept IRI');
+		const targetVocab = this.vocabGraph(plan.targetNamespaceBaseIri);
+		const sourceVocab = this.checked(oldIri.slice(0, oldIri.lastIndexOf('#')), 'concept vocab graph');
+
+		if (!(await this.fetchVocabularyNamespaces()).includes(plan.targetNamespaceBaseIri)) {
+			throw new Error('The target namespace is no longer a vocabulary namespace');
+		}
+		if (!(await this.askQuery(`${PREFIXES} ASK ${fromClause(sourceVocab)} { <${oldIri}> a <${SKOS.Concept}> }`))) {
+			throw new Error(`Concept ${oldIri} not found`);
+		}
+
+		const ops: string[] = [
+			`DELETE { ${inGraph(`<${oldIri}> ?p ?o .`, sourceVocab)} } INSERT { ${inGraph(`<${newIri}> ?p ?o .`, targetVocab)} } WHERE { ${inGraph(`<${oldIri}> ?p ?o .`, sourceVocab)} }`,
+			// `skos:hasTopConcept` points the other way (scheme -> concept); the scheme itself isn't moving,
+			// only the object IRI it names needs to change, wherever that triple actually lives.
+			`DELETE { GRAPH ?g { ?s <${SKOS.hasTopConcept}> <${oldIri}> } } INSERT { GRAPH ?g { ?s <${SKOS.hasTopConcept}> <${newIri}> } } WHERE { GRAPH ?g { ?s <${SKOS.hasTopConcept}> <${oldIri}> } }`
+		];
+
+		const retarget = (subject: string, predicate: string) => {
+			const s = this.checked(subject, 'subject IRI');
+			return `DELETE { GRAPH ?g { <${s}> <${predicate}> <${oldIri}> } } INSERT { GRAPH ?g { <${s}> <${predicate}> <${newIri}> } } WHERE { GRAPH ?g { <${s}> <${predicate}> <${oldIri}> } }`;
+		};
+		for (const link of plan.classLinks) ops.push(retarget(link.classIri, CLASS_DEFINED_BY_CONCEPT_PREDICATE_IRI));
+		for (const v of plan.individualValues) ops.push(retarget(v.individualIri, this.checked(v.predicateIri, 'property IRI')));
+		for (const concept of plan.incomingBroader) ops.push(retarget(concept, SKOS.broader));
+		for (const concept of plan.incomingRelated) ops.push(retarget(concept, SKOS.related));
+		for (const m of plan.incomingMappings) {
+			if (!(MAPPING_KINDS as readonly string[]).includes(m.kind)) throw new Error(`Unknown relation "${m.kind}"`);
+			ops.push(retarget(m.concept, SKOS[m.kind]));
+		}
+
+		// Collections are assumed to live in the concept's own (source) vocab graph, same as `mergeConcepts`.
+		for (const col of plan.collections) {
+			const colIri = this.checked(col.iri, 'collection IRI');
+			if (col.ordered) {
+				ops.push(...this.listRewriteOps(sourceVocab, colIri, col.members.map((m) => this.checked(m, 'collection member IRI'))));
+			} else {
+				ops.push(
+					`DELETE { ${inGraph(`<${colIri}> <${SKOS.member}> <${oldIri}> .`, sourceVocab)} } ` +
+						`INSERT { ${inGraph(`<${colIri}> <${SKOS.member}> <${newIri}> .`, sourceVocab)} } ` +
+						`WHERE { ${inGraph(`<${colIri}> <${SKOS.member}> <${oldIri}> .`, sourceVocab)} }`
+				);
+			}
+		}
+
+		await this.executeUpdate(`${PREFIXES} ${ops.join(' ;\n')}`);
+		return newIri;
+	}
+
 	// -- Import (skos-support STORY-417) ------------------------------------------------------------
 
 	/** Writes the accepted entries of a reviewed import in ONE update, so a failure leaves nothing half-imported.
@@ -9274,7 +9341,11 @@ export class SparqlConnector {
 		} else if (classIriFilter) {
 			filters.push(`FILTER(?type = <${classIriFilter}>)`);
 		}
-		if (namespaceBaseIri) filters.push(`FILTER(?ig = <${namespaceBaseIri}>)`);
+		// A concept's graph is <namespaceBaseIri>/vocab, never the namespace's own base IRI (move-concept
+		// STORY-650) — accept either form so filtering by namespace still includes that namespace's concepts.
+		if (namespaceBaseIri) {
+			filters.push(`FILTER(?ig = <${namespaceBaseIri}> || ?ig = <${this.vocabGraph(namespaceBaseIri)}>)`);
+		}
 		if (syncSource !== undefined) {
 			filters.push(`FILTER(BOUND(?syncSource) && STR(?syncSource) = "${this.escapeString(syncSource)}")`);
 		}
@@ -9330,12 +9401,29 @@ export class SparqlConnector {
 					${VOCAB_FILTER('?i')}
 				}`;
 
+		// SKOS concepts (move-concept STORY-649): asserted `skos:Concept` directly, never declared
+		// `owl:Class`, so they need their own branch with no `?classGraph` join. Unscoped `GRAPH ?ig {...}`
+		// like every other branch here — no separate vocabulary-namespace lookup, so this never costs an
+		// extra request and degrades to zero rows, not an error, when no vocab graph exists. `skos:prefLabel`
+		// is tried before `rdfs:label` so a concept's real label wins over a pre-STORY-620 fallback.
+		const conceptBlock = `{
+					GRAPH ?ig {
+						?i a <${SKOS.Concept}> .
+						${matchPattern}
+						OPTIONAL { ?i <${SKOS.prefLabel}> ?label }
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					BIND(<${SKOS.Concept}> AS ?type)
+					FILTER(?type NOT IN (${NON_INDIVIDUAL_TYPES}))
+					${VOCAB_FILTER('?i')}
+				}`;
+
 		const results = await this.selectQuery(`
 			${PREFIXES}
 			SELECT ${outerVars} WHERE {
 				{
 					SELECT ${selectVars} WHERE {
-						${[typedBlock, untypedBlock].filter((_, n) => (n === 0 ? includeTyped : includeUntyped)).join(' UNION ')}
+						${(includeTyped ? [typedBlock, conceptBlock] : [untypedBlock]).join(' UNION ')}
 						${filters.join('\n\t\t\t\t\t\t')}
 					}
 					GROUP BY ?i ?type
@@ -9355,7 +9443,9 @@ export class SparqlConnector {
 			iri: b.i.value,
 			classIri: b.type?.value ?? '',
 			label: b.label?.value ?? extractLocalName(b.i.value),
-			namespaceBaseIri: b.ig.value,
+			// A concept's ?ig is its owning namespace's /vocab graph (move-concept STORY-650) — report the
+			// owning namespace's base IRI instead, so namespace chips/facets treat it like every other row.
+			namespaceBaseIri: namespaceOfVocabGraph(b.ig.value) ?? b.ig.value,
 			syncSource: b.syncSource?.value ?? null,
 			syncStatus: b.syncStatus?.value ?? null,
 			...(matchAll && b.matchedProperty && b.matchedValue
@@ -9556,6 +9646,18 @@ export class SparqlConnector {
 			outgoing: uniqueBy(outgoing, (t) => `${t.predicateIri}\u0000${t.objectType}\u0000${t.object}`),
 			incoming: uniqueBy(incoming, (t) => `${t.subjectIri}\u0000${t.predicateIri}`)
 		};
+	}
+
+	/** Every `?s ?p <iri>` triple with `iri` as the object, across the whole repository — "everything
+	 *  that points at this IRI" (move-concept STORY-652), reused by `planMoveConcept`'s caller to inventory
+	 *  what a concept move would need to rewrite. Shares `resourcePageQueries(iri).incoming`'s query text
+	 *  rather than a third near-duplicate "what links here" SELECT; the labels that query also resolves
+	 *  are dropped here since a caller classifying references only needs the subject/predicate IRIs. */
+	async fetchIncomingReferences(iri: string): Promise<{ subjectIri: string; predicateIri: string }[]> {
+		this.assertSafeSparqlIri(iri, 'resource IRI');
+		const { incoming } = this.resourcePageQueries(iri);
+		const results = await this.selectQuery(incoming);
+		return results.results.bindings.map((b) => ({ subjectIri: b.s.value, predicateIri: b.p.value }));
 	}
 
 	/** The two SELECT strings `fetchResourcePage` actually runs for `iri` — one FILTER-free triple
