@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import ConceptForm from './ConceptForm.svelte';
 import type { Concept } from '#lib/services/skos-concept.js';
 
@@ -339,5 +339,229 @@ describe('ConceptForm authority without the unit list', () => {
 		const draft = (onSave.mock.calls[0] as unknown as [Record<string, unknown>])[0];
 		expect(draft).toMatchObject({ authority: 'Finance', authorityIri: 'urn:bu:fin' });
 		expect(draft.authorityCreate).toBeUndefined();
+	});
+});
+
+describe('ConceptForm Translate action (STORY-671)', () => {
+	it('shows no Translate button for a brand-new concept (no initial)', () => {
+		setup({ translationEnabled: true, onTranslate: vi.fn(async () => {}) });
+		expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull();
+	});
+
+	it('is disabled, not hidden, when TRANSLATION_ENABLED is false', () => {
+		setup({ initial: concept(), translationEnabled: false, onTranslate: vi.fn(async () => {}) });
+		const button = screen.getByRole('button', { name: 'Translate' });
+		expect(button).toBeDisabled();
+		expect(button.title).toMatch(/not configured/i);
+	});
+
+	it('is enabled when TRANSLATION_ENABLED is true, and opens the Translate modal', async () => {
+		setup({ initial: concept(), translationEnabled: true, onTranslate: vi.fn(async () => {}) });
+		const button = screen.getByRole('button', { name: 'Translate' });
+		expect(button).toBeEnabled();
+		await fireEvent.click(button);
+		expect(screen.getByLabelText('Target language')).toBeTruthy();
+	});
+
+	it('opens the Translate modal automatically, pre-selected to initialTranslateTo (STORY-674)', () => {
+		setup({ initial: concept(), translationEnabled: true, onTranslate: vi.fn(async () => {}), initialTranslateTo: 'de' });
+		expect(screen.getByLabelText('Target language')).toHaveValue('de');
+	});
+
+	it('does not auto-open the Translate modal without initialTranslateTo', () => {
+		setup({ initial: concept(), translationEnabled: true, onTranslate: vi.fn(async () => {}) });
+		expect(screen.queryByLabelText('Target language')).toBeNull();
+	});
+});
+
+describe('ConceptForm passes the scheme primary language to Translate (auto-translate-voc STORY-680)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('sends the scheme\'s primary language text, not array order, for the concept\'s source', async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+		vi.stubGlobal('fetch', fetchFn);
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({
+				prefLabels: [{ text: 'Kunde', lang: 'de' }, { text: 'Customer', lang: 'en' }],
+				definitions: [{ text: 'Eine Partei.', lang: 'de' }, { text: 'A party.', lang: 'en' }]
+			}),
+			schemes: withPrimaryLang,
+			translationEnabled: true,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		await fireEvent.change(screen.getByLabelText('Target language'), { target: { value: 'fr' } });
+		await fireEvent.click(screen.getByRole('button', { name: /get suggestions/i }));
+		await waitFor(() => expect(fetchFn).toHaveBeenCalled());
+		const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		const body = JSON.parse(String(init.body));
+		expect(body.sourceLang).toBe('en');
+	});
+});
+
+describe('ConceptForm marks the scheme\'s primary language tab (auto-translate-voc)', () => {
+	it('marks the tab whose language is the scheme\'s primary language', () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }),
+			schemes: withPrimaryLang
+		});
+		expect(screen.getByRole('tab', { name: 'en' }).querySelector('.dot.primary')).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'de' }).querySelector('.dot.primary')).toBeNull();
+	});
+
+	it('marks no tab when the scheme has no primary language', () => {
+		setup({ initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }) });
+		expect(screen.getByRole('tab', { name: 'en' }).querySelector('.dot.primary')).toBeNull();
+		expect(screen.getByRole('tab', { name: 'de' }).querySelector('.dot.primary')).toBeNull();
+	});
+
+	it('disables removing the primary language tab, even when another language is also present', async () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }),
+			schemes: withPrimaryLang,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'en' }));
+		const removeButton = screen.getByRole('button', { name: 'Remove language' }) as HTMLButtonElement;
+		expect(removeButton.disabled).toBe(true);
+		expect(removeButton.title).toMatch(/primary language/i);
+	});
+
+	it('still allows removing a non-primary language tab', async () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }),
+			schemes: withPrimaryLang,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'de' }));
+		const removeButton = screen.getByRole('button', { name: 'Remove language' }) as HTMLButtonElement;
+		expect(removeButton.disabled).toBe(false);
+		await fireEvent.click(removeButton);
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove de' }));
+		expect(screen.queryByRole('tab', { name: 'de' })).toBeNull();
+	});
+});
+
+describe('ConceptForm prefills Translate\'s target language from the active tab (auto-translate-voc)', () => {
+	it('pre-selects the active (non-primary) language tab as the target when the scheme has a primary language', async () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({
+				prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }],
+				definitions: [{ text: 'A party that buys goods.', lang: 'en' }]
+			}),
+			schemes: withPrimaryLang,
+			translationEnabled: true,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'de' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		expect(screen.getByLabelText('Target language')).toHaveValue('de');
+	});
+
+	it('leaves the target language unset when the scheme has no primary language', async () => {
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }),
+			translationEnabled: true,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'de' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		expect(screen.getByLabelText('Target language')).toHaveValue('');
+	});
+
+	it('leaves the target language unset when the active tab is itself the primary language', async () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }] }),
+			schemes: withPrimaryLang,
+			translationEnabled: true,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'en' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		expect(screen.getByLabelText('Target language')).toHaveValue('');
+	});
+
+	it('re-applies the active tab on a second open, after switching tabs', async () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({
+				prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }, { text: 'Client', lang: 'fr' }]
+			}),
+			schemes: withPrimaryLang,
+			translationEnabled: true,
+			onTranslate: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'de' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		expect(screen.getByLabelText('Target language')).toHaveValue('de');
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'fr' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		expect(screen.getByLabelText('Target language')).toHaveValue('fr');
+	});
+});
+
+describe('ConceptForm reflects an accepted translation locally (auto-translate-voc STORY-679)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const okResponse = (items: { id: string; text: string }[]) =>
+		new Response(JSON.stringify({ items }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+	async function openAndFetch(targetLang: string, suggestedPrefLabel = 'Kunde') {
+		await fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
+		await fireEvent.change(screen.getByLabelText('Target language'), { target: { value: targetLang } });
+		await fireEvent.click(screen.getByRole('button', { name: /get suggestions/i }));
+		await waitFor(() => screen.getByDisplayValue(suggestedPrefLabel));
+	}
+
+	it('adds a new tab, pre-filled, and selects it, without waiting for a reload', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => okResponse([{ id: 'prefLabel', text: 'Kunde' }, { id: 'definition', text: 'Eine Partei, die Waren kauft.' }])));
+		const onTranslate = vi.fn(async () => {});
+		setup({ initial: concept({ definitions: [{ text: 'A party that buys goods.', lang: 'en' }] }), translationEnabled: true, onTranslate });
+		await openAndFetch('de');
+		const [acceptPrefLabel] = screen.getAllByRole('button', { name: /^accept$/i });
+		await fireEvent.click(acceptPrefLabel);
+		await waitFor(() => expect(onTranslate).toHaveBeenCalledWith('prefLabel', 'de', 'Kunde'));
+		const tab = screen.getByRole('tab', { name: 'de' });
+		expect(tab).toBeInTheDocument();
+		expect(tab).toHaveAttribute('aria-selected', 'true');
+		expect((screen.getByLabelText('Preferred label') as HTMLInputElement).value).toBe('Kunde');
+	});
+
+	it('fills an already-open tab in place instead of duplicating it', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => okResponse([{ id: 'prefLabel', text: 'Fournisseur' }, { id: 'definition', text: 'Une partie.' }])));
+		const onTranslate = vi.fn(async () => {});
+		setup({ initial: concept({ definitions: [{ text: 'A party that buys goods.', lang: 'en' }] }), translationEnabled: true, onTranslate });
+		await fireEvent.input(screen.getByLabelText('New language tag'), { target: { value: 'fr' } });
+		await fireEvent.click(screen.getByRole('button', { name: '+ Add language' }));
+		expect(screen.getAllByRole('tab')).toHaveLength(2);
+		await fireEvent.click(screen.getByRole('tab', { name: 'en' }));
+		await openAndFetch('fr', 'Fournisseur');
+		const [acceptPrefLabel] = screen.getAllByRole('button', { name: /^accept$/i });
+		await fireEvent.click(acceptPrefLabel);
+		await waitFor(() => expect(onTranslate).toHaveBeenCalledWith('prefLabel', 'fr', 'Fournisseur'));
+		expect(screen.getAllByRole('tab')).toHaveLength(2);
+		expect(screen.getByRole('tab', { name: 'fr' })).toHaveAttribute('aria-selected', 'true');
+		expect((screen.getByLabelText('Preferred label') as HTMLInputElement).value).toBe('Fournisseur');
+	});
+
+	it('leaves tabs untouched when the write fails', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => okResponse([{ id: 'prefLabel', text: 'Kunde' }, { id: 'definition', text: 'Eine Partei.' }])));
+		const onTranslate = vi.fn(async () => {
+			throw new Error('boom');
+		});
+		setup({ initial: concept({ definitions: [{ text: 'A party that buys goods.', lang: 'en' }] }), translationEnabled: true, onTranslate });
+		await openAndFetch('de');
+		const [acceptPrefLabel] = screen.getAllByRole('button', { name: /^accept$/i });
+		await fireEvent.click(acceptPrefLabel);
+		await waitFor(() => expect(onTranslate).toHaveBeenCalled());
+		expect(screen.queryByRole('tab', { name: 'de' })).toBeNull();
+		expect(screen.getAllByRole('tab')).toHaveLength(1);
 	});
 });

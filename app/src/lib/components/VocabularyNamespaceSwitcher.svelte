@@ -15,7 +15,7 @@
 </script>
 
 <label class="switcher">
-	Vocabulary namespace
+	Vocabulary
 	<select value={active} onchange={(e) => onSelect(e.currentTarget.value)}>
 		{#each namespaces as ns (ns.baseIri)}
 			<option value={ns.baseIri}>{ns.prefix || ns.baseIri}</option>
@@ -26,18 +26,18 @@
 <style>
 	.switcher {
 		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		font-size: 0.85rem;
+		flex-direction: column;
+		gap: 0.25rem;
+		font-size: 0.8rem;
 		color: var(--color-text-muted);
 	}
 
 	select {
-		font-size: 0.85rem;
+		font-size: 0.9rem;
 		color: var(--color-text);
 		background: var(--color-bg);
 		border: 1px solid var(--color-border);
 		border-radius: 6px;
-		padding: 0.3rem 0.5rem;
+		padding: 0.4rem 0.55rem;
 	}
 </style>

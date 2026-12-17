@@ -28,8 +28,6 @@
 	);
 	/* svelte-ignore state_referenced_locally */
 	let maturity = $state<Governance['maturity']>(initial.maturity);
-	/* svelte-ignore state_referenced_locally */
-	let version = $state(initial.version);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
@@ -37,7 +35,7 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		const g: Governance = { steward: steward.trim(), ...resolveAuthorityInput({ text: authority, iri: authorityIri, units, legacy: legacyAuthority }), maturity, version: version.trim() };
+		const g: Governance = { steward: steward.trim(), ...resolveAuthorityInput({ text: authority, iri: authorityIri, units, legacy: legacyAuthority }), maturity, version: initial.version };
 		const problems = validateGovernance(g);
 		if (problems.length) {
 			error = problems[0];
@@ -68,7 +66,7 @@
 			{/each}
 		</select>
 	</label>
-	<label>Version<input type="text" bind:value={version} placeholder="1.0.0" /></label>
+	<label>Version<input type="text" value={initial.version} readonly title="Set by Release, not by this form" /></label>
 	{#if error}
 		<p class="error" role="alert">{error}</p>
 	{/if}

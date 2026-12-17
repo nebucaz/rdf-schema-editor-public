@@ -15,6 +15,19 @@ type ConfigHandler struct {
 	issueTrackerName        string
 	issueTrackerEnabled     bool
 	serviceNow              ServiceNowPublic
+	translation             TranslationPublic
+}
+
+// TranslationPublic is the part of the translation settings the UI may see: whether a provider is
+// configured at all. No provider name, no key — just enough for the UI to gray itself out.
+type TranslationPublic struct {
+	Enabled bool `json:"enabled"`
+}
+
+// WithTranslation sets the translation block of the reply; without it the feature reads as off.
+func (h *ConfigHandler) WithTranslation(p TranslationPublic) *ConfigHandler {
+	h.translation = p
+	return h
 }
 
 // ServiceNowPublic is the part of the ServiceNow settings the UI may see: whether the integration exists,
@@ -51,5 +64,6 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"devLoginEnabled":         h.devLoginEnabled,
 		"issueTracker":            map[string]any{"name": h.issueTrackerName, "enabled": h.issueTrackerEnabled},
 		"serviceNow":              h.serviceNow,
+		"translation":             h.translation,
 	})
 }

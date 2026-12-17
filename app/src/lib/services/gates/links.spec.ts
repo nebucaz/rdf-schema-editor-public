@@ -68,3 +68,20 @@ describe('gateFindingLink for question reviews (STORY-334)', () => {
 		expect(gateFindingLink(f, schema)).toBe('/questions');
 	});
 });
+
+describe('gateFindingLink for incomplete-language-coverage (STORY-674)', () => {
+	it('carries the first missing language as translateTo, deep-linking into the Translate action', () => {
+		const f: GateFinding = {
+			...finding('urn:c:Bank'),
+			stage: 'vocabulary',
+			gateId: 'incomplete-language-coverage',
+			missingLanguages: ['de', 'fr']
+		};
+		expect(gateFindingLink(f, schema)).toBe('/vocabulary?concept=urn%3Ac%3ABank&translateTo=de');
+	});
+
+	it('falls back to the plain concept link when missingLanguages is absent', () => {
+		const f: GateFinding = { ...finding('urn:c:Bank'), stage: 'vocabulary', gateId: 'incomplete-language-coverage' };
+		expect(gateFindingLink(f, schema)).toBe('/vocabulary?concept=urn%3Ac%3ABank');
+	});
+});

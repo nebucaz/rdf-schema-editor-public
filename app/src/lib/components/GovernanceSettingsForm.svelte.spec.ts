@@ -11,23 +11,26 @@ describe('GovernanceSettingsForm (STORY-331)', () => {
 		expect((screen.getByLabelText('Steward') as HTMLInputElement).value).toBe('Ann');
 		await fireEvent.input(screen.getByLabelText('Authority'), { target: { value: 'Data Office' } });
 		await fireEvent.change(screen.getByLabelText('Maturity'), { target: { value: 'pilot' } });
-		await fireEvent.input(screen.getByLabelText('Version'), { target: { value: '1.0.0' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await waitFor(() => expect(onSave).toHaveBeenCalledWith({ steward: 'Ann', authority: 'Data Office', authorityCreate: true, maturity: 'pilot', version: '1.0.0' }));
-	});
-
-	it('refuses an invalid version without saving', async () => {
-		const onSave = vi.fn(async () => {});
-		render(GovernanceSettingsForm, { props: { initial, onSave } });
-		await fireEvent.input(screen.getByLabelText('Version'), { target: { value: '1.0' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		expect(screen.getByRole('alert').textContent).toMatch(/three numbers/i);
-		expect(onSave).not.toHaveBeenCalled();
+		await waitFor(() => expect(onSave).toHaveBeenCalledWith({ steward: 'Ann', authority: 'Data Office', authorityCreate: true, maturity: 'pilot', version: '' }));
 	});
 
 	it('notes that names are recorded, not enforced', () => {
 		render(GovernanceSettingsForm, { props: { initial, onSave: vi.fn(async () => {}) } });
 		expect(screen.getByText(/recorded, not enforced/i)).toBeTruthy();
+	});
+});
+
+describe('GovernanceSettingsForm version (STORY-656)', () => {
+	it('shows the current version read-only, and ignores an attempt to type into it', async () => {
+		const onSave = vi.fn(async () => {});
+		render(GovernanceSettingsForm, { props: { initial: { ...initial, version: '1.2.0' }, onSave } });
+		const versionInput = screen.getByLabelText('Version') as HTMLInputElement;
+		expect(versionInput.value).toBe('1.2.0');
+		expect(versionInput.readOnly).toBe(true);
+		await fireEvent.input(versionInput, { target: { value: '9.9.9' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ version: '1.2.0' })));
 	});
 });
 

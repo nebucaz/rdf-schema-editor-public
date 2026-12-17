@@ -30,11 +30,28 @@ const classTree: TaxonomyNode[] = [
 	{ iri: 'urn:k:Thing', label: 'Thing', depth: 0, markers: [], children: [{ iri: 'urn:k:Item', label: 'Item', depth: 1, markers: [], children: [] }] }
 ];
 
+const namespaces = [
+	{ baseIri: 'http://x/core', prefix: 'core', description: '', vocabulary: true, listedInFilter: true, defaultHidden: false, pipeline: true, color: '', locked: false, publisher: '', license: '' },
+	{ baseIri: 'http://x/other', prefix: 'other', description: '', vocabulary: true, listedInFilter: true, defaultHidden: false, pipeline: true, color: '', locked: false, publisher: '', license: '' }
+];
+
 function setup(over: { concepts?: Concept[] } = {}) {
 	const onMove = vi.fn(async () => {});
 	const onTopChange = vi.fn(async () => {});
-	render(TaxonomyOutline, { props: { concepts: over.concepts ?? concepts, schemes: [scheme], classTree, onMove, onTopChange } });
-	return { onMove, onTopChange };
+	const onSwitchNamespace = vi.fn();
+	render(TaxonomyOutline, {
+		props: {
+			concepts: over.concepts ?? concepts,
+			schemes: [scheme],
+			classTree,
+			namespaces,
+			activeNamespace: 'http://x/core',
+			onSwitchNamespace,
+			onMove,
+			onTopChange
+		}
+	});
+	return { onMove, onTopChange, onSwitchNamespace };
 }
 
 async function drop(dragged: string, target: string) {
@@ -105,6 +122,19 @@ describe('TaxonomyOutline (STORY-328)', () => {
 		expect(classPane.querySelector('[draggable="true"]')).toBeNull();
 		expect(classPane.querySelector('input')).toBeNull();
 	});
+
+	it('renders the vocabulary namespace switcher immediately left of Scheme (STORY-662)', () => {
+		setup();
+		const switcherSelect = screen.getByLabelText('Vocabulary');
+		const schemeSelect = screen.getByLabelText('Scheme');
+		expect(switcherSelect.compareDocumentPosition(schemeSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('calls onSwitchNamespace when the switcher changes (STORY-662)', async () => {
+		const { onSwitchNamespace } = setup();
+		await fireEvent.change(screen.getByLabelText('Vocabulary'), { target: { value: 'http://x/other' } });
+		expect(onSwitchNamespace).toHaveBeenCalledWith('http://x/other');
+	});
 });
 
 describe('TaxonomyOutline findings (STORY-330)', () => {
@@ -113,7 +143,9 @@ describe('TaxonomyOutline findings (STORY-330)', () => {
 			{ gateId: 'depth-inconsistent', stage: 'taxonomy' as const, severity: 'info' as const, elementIri: 'urn:c:Plant', message: 'Plant is shallow (for human judgement).' },
 			{ gateId: 'class-concept-hierarchy', stage: 'taxonomy' as const, severity: 'warning' as const, elementIri: 'urn:k:Item', message: 'Item and its concept disagree.' }
 		];
-		render(TaxonomyOutline, { props: { concepts, schemes: [scheme], classTree, findings, onMove: vi.fn(), onTopChange: vi.fn() } });
+		render(TaxonomyOutline, {
+			props: { concepts, schemes: [scheme], classTree, findings, namespaces, activeNamespace: 'http://x/core', onSwitchNamespace: vi.fn(), onMove: vi.fn(), onTopChange: vi.fn() }
+		});
 		expect(screen.getByText('Plant is shallow (for human judgement).')).toBeTruthy();
 		expect(screen.getByText('Item and its concept disagree.')).toBeTruthy();
 	});

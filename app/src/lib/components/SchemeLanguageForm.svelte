@@ -14,9 +14,40 @@
 	interface Props {
 		scheme: ConceptScheme;
 		onSave: (name: LangText[], description: LangText[]) => Promise<void>;
+		/** Replaces the scheme's primary language (auto-translate-voc STORY-680), the deliberate
+		 *  "master" language Translate prefers; absent hides the field entirely. */
+		onSavePrimaryLanguage?: (lang: string) => Promise<void>;
 	}
 
-	let { scheme, onSave }: Props = $props();
+	let { scheme, onSave, onSavePrimaryLanguage }: Props = $props();
+
+	// Seeded once, like `tabs` below: the scheme's own prop change never overwrites what the user typed.
+	/* svelte-ignore state_referenced_locally */
+	let primaryLanguage = $state(scheme.primaryLanguage ?? '');
+	let primaryError = $state<string | null>(null);
+	let primarySaved = $state(false);
+	let primaryBusy = $state(false);
+
+	async function savePrimaryLanguage() {
+		if (!onSavePrimaryLanguage) return;
+		const tag = primaryLanguage.trim().toLowerCase();
+		if (tag && !isValidLangTag(tag)) {
+			primaryError = `Invalid language tag "${tag}"`;
+			primarySaved = false;
+			return;
+		}
+		primaryError = null;
+		primarySaved = false;
+		primaryBusy = true;
+		try {
+			await onSavePrimaryLanguage(tag);
+			primarySaved = true;
+		} catch (e) {
+			primaryError = e instanceof Error ? e.message : 'Something went wrong';
+		} finally {
+			primaryBusy = false;
+		}
+	}
 
 	interface Tab {
 		lang: string;
@@ -55,6 +86,8 @@
 
 	const tab = $derived(tabs[activeIndex]);
 	const tabName = (t: Tab) => t.lang || 'No language';
+	/** Whether `lang` is the (possibly unsaved) primary language typed above, for marking its tab. */
+	const isPrimaryLang = (lang: string) => Boolean(primaryLanguage.trim()) && sameLang(lang, primaryLanguage);
 
 	const single = (text: string, lang: string): LangText[] => (text.trim() ? [{ text: text.trim(), lang }] : []);
 	const namesOf = (list: Tab[]): LangText[] => list.flatMap((t) => single(t.name, t.lang.trim()));
@@ -125,6 +158,32 @@
 	}
 </script>
 
+{#if onSavePrimaryLanguage}
+	<section class="primary-language">
+		<label>
+			Primary language
+			<input
+				type="text"
+				list="scheme-lang-form-langs"
+				bind:value={primaryLanguage}
+				placeholder="e.g. en — the source Translate prefers"
+				size="8"
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						savePrimaryLanguage();
+					}
+				}}
+			/>
+		</label>
+		<button type="button" class="secondary" disabled={primaryBusy} onclick={savePrimaryLanguage}>
+			{primaryBusy ? 'Saving…' : 'Save primary language'}
+		</button>
+		{#if primaryError}<p class="error" role="alert">{primaryError}</p>{/if}
+		{#if primarySaved}<p class="saved" role="status">Primary language saved.</p>{/if}
+	</section>
+{/if}
+
 <form onsubmit={submit} novalidate>
 	<div class="lang-strip" role="tablist" aria-label="Languages">
 		{#each tabs as t, i (t.lang)}
@@ -139,7 +198,7 @@
 				onclick={() => select(i)}
 				onkeydown={(e) => onTabKey(e, i)}
 			>
-				{tabName(t)}
+				{tabName(t)}{#if isPrimaryLang(t.lang)}<span class="dot primary" title="The primary language"></span>{/if}
 			</button>
 		{/each}
 	</div>
@@ -226,6 +285,16 @@
 		padding: 0.5rem 0.65rem;
 	}
 
+	.primary-language {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+		margin-bottom: 1rem;
+		padding-bottom: 0.75rem;
+		border-bottom: 1px solid var(--color-border);
+	}
+
 	.lang-strip {
 		display: flex;
 		flex-wrap: wrap;
@@ -245,6 +314,16 @@
 		border-color: var(--color-border);
 		color: var(--color-text);
 		font-weight: 600;
+	}
+
+	.dot.primary {
+		display: inline-block;
+		width: 6px;
+		height: 6px;
+		margin-left: 0.4rem;
+		border-radius: 50%;
+		background: var(--color-warning);
+		vertical-align: middle;
 	}
 
 	.add-language {

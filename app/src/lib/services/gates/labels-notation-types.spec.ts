@@ -86,6 +86,30 @@ describe('label, notation and type gates (STORY-421)', () => {
 			const f = only('incomplete-language-coverage', [full('A'), lacking]);
 			expect(gateFindingLink(f[0], schema)).toContain('/vocabulary?concept=');
 		});
+
+		it('carries a structured missingLanguages matching the languages named in its message (STORY-674)', () => {
+			const lacking = concept('B', { prefLabels: [{ text: 'B', lang: 'en' }], definitions: [{ text: 'd', lang: 'en' }] });
+			const found = only('incomplete-language-coverage', [full('A'), lacking]);
+			expect(found[0].missingLanguages).toEqual(['de']);
+		});
+
+		it('missingLanguages lists every gap language, sorted, for a concept missing several (STORY-674)', () => {
+			const trilingual = concept('T', {
+				prefLabels: [{ text: 'T', lang: 'en' }, { text: 'Tde', lang: 'de' }, { text: 'Tfr', lang: 'fr' }],
+				definitions: [{ text: 'd', lang: 'en' }, { text: 'd', lang: 'de' }, { text: 'd', lang: 'fr' }]
+			});
+			const lacking = concept('B', { prefLabels: [{ text: 'B', lang: 'en' }], definitions: [{ text: 'd', lang: 'en' }] });
+			const found = only('incomplete-language-coverage', [trilingual, lacking]);
+			expect(found[0].missingLanguages).toEqual(['de', 'fr']);
+		});
+
+		it("the gate's Open link carries the first missing language as translateTo (STORY-674)", () => {
+			const lacking = concept('B', { prefLabels: [{ text: 'B', lang: 'en' }], definitions: [{ text: 'd', lang: 'en' }] });
+			const found = only('incomplete-language-coverage', [full('A'), lacking]);
+			const link = gateFindingLink(found[0], schema) ?? '';
+			expect(link).toContain(`concept=${encodeURIComponent('urn:c:B')}`);
+			expect(link).toContain('translateTo=de');
+		});
 	});
 
 	it('empty-or-unprintable-label', () => {

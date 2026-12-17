@@ -264,6 +264,43 @@ pauses the worker and automatic pushes. The browser never sees the instance URL 
 `backend/README.md` ("Enabling ServiceNow") and the in-app "Validation Issues" page. The live check against a real
 instance is a human runbook (`spec/service-now-ticket/`, STORY-405).
 
+## Enabling Translation
+
+The Vocabulary page's **Translate** and **Translate scheme** actions get a machine-translated suggestion for a
+concept's preferred label and definition in a language it is missing, so a multi-language vocabulary does not
+have to be typed by hand in every language. It is **off** unless the backend has `TRANSLATION_PROVIDER` set; a
+set but incomplete configuration (missing the matching API key) refuses startup, and `GET /config` reports
+`translation: {enabled: false}` so the app grays the actions out with a tooltip instead of guessing.
+
+Three concrete providers, chosen by `TRANSLATION_PROVIDER`:
+
+| Provider | Needs | Notes |
+|---|---|---|
+| `deepl` | `TRANSLATION_DEEPL_API_KEY` | dedicated machine-translation API; `TRANSLATION_DEEPL_BASE_URL` defaults to the free-tier endpoint — point it at `https://api.deepl.com` for a paid plan |
+| `llm` | `TRANSLATION_LLM_API_KEY` | the Claude/Anthropic Messages API; `TRANSLATION_LLM_MODEL` defaults to a small/cheap model suitable for short-text batch translation |
+| `compat` | `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` (all required, no default) | generic provider for any service speaking the OpenAI Chat Completions wire format — OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others |
+
+Configure it in `backend/.env` (every variable is commented in `backend/.env.example`); `TRANSLATION_BULK_CAP`
+(default 200) bounds how many fields one "Translate scheme" pass can send in a single call. The browser never
+calls a provider or sees a key — it only reads `GET /config`'s `translation.enabled` flag. Every accepted
+suggestion is written with provenance (field, language, provider, timestamp) that is cleared the moment a
+human edits that value again. Details: `backend/README.md`'s "Enabling Translation" and the in-app
+Documentation panel's "Vocabulary" page.
+
+**Configuring and testing it, step by step**
+
+1. Leave `TRANSLATION_PROVIDER` unset and start the backend (`go run ./cmd/server`, from `backend/`). Confirm
+   `GET /config` (`http://localhost:5173/api/config` under `bun run dev`) reports `"translation":{"enabled":false}`,
+   and that **Translate**/**Translate scheme** on the Vocabulary page are visible but disabled.
+2. Run the automated tests, which exercise both providers against fake HTTP servers and need no real API key:
+   `go test ./...` from `backend/` (`internal/translation/deepl`, `internal/translation/llm`) and `bun run test`
+   from `app/` (`services/translation.spec.ts`, `services/translate-concept.spec.ts`, `services/bulk-translate.spec.ts`).
+3. Set `TRANSLATION_PROVIDER=deepl` (or `llm`) and the matching API key in `backend/.env`, restart the backend,
+   and confirm `GET /config` now reports `"translation":{"enabled":true}` and the two actions are enabled.
+4. For a full check against the real DeepL/Claude APIs — translating an actual concept, accepting a suggestion,
+   bulk-translating a scheme — follow the human runbook `spec/auto-translate-voc/RUNBOOK.md` (STORY-677), which
+   also covers switching providers and the disabled state above.
+
 ## App version
 
 The version shown at the bottom of the Settings menu is `version` in `app/package.json`, followed by

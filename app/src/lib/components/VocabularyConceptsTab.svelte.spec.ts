@@ -15,6 +15,11 @@ const schemes = [
 	{ iri: 'http://x/vocab#Products', name: [], description: [], scope }
 ];
 
+const namespaces = [
+	{ baseIri: 'http://x/core', prefix: 'core', description: '', vocabulary: true, listedInFilter: true, defaultHidden: false, pipeline: true, color: '', locked: false, publisher: '', license: '' },
+	{ baseIri: 'http://x/other', prefix: 'other', description: '', vocabulary: true, listedInFilter: true, defaultHidden: false, pipeline: true, color: '', locked: false, publisher: '', license: '' }
+];
+
 function setup(over: { state?: Partial<ListUrlState>; total?: number } = {}) {
 	const connector = {
 		fetchConcepts: vi.fn(async () => ({ concepts: [concept('urn:1', 'Customer'), concept('urn:2', 'Invoice', 'http://x/vocab#Products')], hasMore: false })),
@@ -25,6 +30,9 @@ function setup(over: { state?: Partial<ListUrlState>; total?: number } = {}) {
 		core: 'http://x/core',
 		connector,
 		schemes,
+		namespaces,
+		activeNamespace: 'http://x/core',
+		onSwitchNamespace: vi.fn(),
 		findings: [],
 		selectedIri: null,
 		reloadKey: 0,
@@ -101,5 +109,18 @@ describe('VocabularyConceptsTab (STORY-448)', () => {
 	it('says there are no concepts yet for an empty vocabulary', async () => {
 		setup({ total: 0 });
 		await waitFor(() => expect(screen.getByText('No results')).toBeInTheDocument());
+	});
+
+	it('renders the vocabulary namespace switcher in the filter row, left of Scheme (STORY-661)', async () => {
+		setup();
+		const switcherSelect = screen.getByLabelText('Vocabulary');
+		const schemeSelect = screen.getByLabelText('Scheme');
+		expect(switcherSelect.compareDocumentPosition(schemeSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('calls onSwitchNamespace with the chosen namespace (STORY-661)', async () => {
+		const { props } = setup();
+		await fireEvent.change(screen.getByLabelText('Vocabulary'), { target: { value: 'http://x/other' } });
+		expect(props.onSwitchNamespace).toHaveBeenCalledWith('http://x/other');
 	});
 });

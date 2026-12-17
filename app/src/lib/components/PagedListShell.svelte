@@ -104,7 +104,7 @@
 	.bar {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
+		align-items: center;
 		gap: 0.5rem;
 	}
 	.toolbar,

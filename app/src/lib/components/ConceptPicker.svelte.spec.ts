@@ -123,3 +123,33 @@ describe('ConceptPicker — book badge (STORY-646)', () => {
 		expect(popover?.textContent).toContain('Replaced by Customer.');
 	});
 });
+
+describe('ConceptPicker — vocabulary origin across namespaces (STORY-664)', () => {
+	const namespaces = [
+		{ baseIri: 'http://e/finance', prefix: 'fin' },
+		{ baseIri: 'http://e/hr', prefix: 'hr' }
+	];
+	const multiVocab = [
+		c('http://e/finance/vocab#Bank', 'Bank'),
+		c('http://e/hr/vocab#Employee', 'Employee')
+	];
+
+	it('names the originating vocabulary once concepts span more than one namespace', async () => {
+		render(ConceptPicker, { props: { concepts: multiVocab, value: '', namespaces, onChange: () => {} } });
+		await fireEvent.input(screen.getByLabelText('Defined by concept'), { target: { value: 'ban' } });
+		expect(screen.getByRole('option', { name: /Bank/ }).textContent).toContain('fin');
+	});
+
+	it('stays quiet about the namespace when every loaded concept comes from the same one', async () => {
+		render(ConceptPicker, { props: { concepts, value: '', namespaces, onChange: () => {} } });
+		await fireEvent.input(screen.getByLabelText('Defined by concept'), { target: { value: 'inv' } });
+		expect(screen.getByRole('option', { name: 'Invoice' }).textContent?.trim()).toBe('Invoice');
+	});
+
+	it("shows the linked concept's vocabulary once linked", () => {
+		render(ConceptPicker, {
+			props: { concepts: multiVocab, value: 'http://e/finance/vocab#Bank', namespaces, onChange: () => {} }
+		});
+		expect(screen.getByText('fin')).toBeTruthy();
+	});
+});

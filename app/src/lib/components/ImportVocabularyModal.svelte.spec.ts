@@ -183,6 +183,26 @@ describe('Import language controls (STORY-624)', () => {
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Invalid language tag/);
 		expect(onApply).not.toHaveBeenCalled();
 	});
+
+	it('carries the Import language field into writes.primaryLanguage (auto-translate-voc STORY-680)', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel\r\nFoo\r\n')] } });
+		await fireEvent.input(await screen.findByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		expect(onApply.mock.calls[0][0].primaryLanguage).toBe('de');
+	});
+
+	it('leaves writes.primaryLanguage unset when no Import language is given', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel\r\nFoo\r\n')] } });
+		await screen.findByLabelText('Import language');
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		expect(onApply.mock.calls[0][0].primaryLanguage).toBeUndefined();
+	});
 });
 
 const HIERARCHY_EXAMPLE_PATH = path.resolve(process.cwd(), '../examples/Taxonomy_Examplte.xlsx');

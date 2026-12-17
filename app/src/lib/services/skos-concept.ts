@@ -75,6 +75,9 @@ export interface ConceptScheme {
 	scope: SchemeScope;
 	/** Dublin Core description; absent on a scheme loaded without it. */
 	metadata?: SchemeMetadata;
+	/** The scheme's deliberately chosen "master" language (auto-translate-voc STORY-680); absent when
+	 *  never set. Preferred by Translate over the implicit "first array entry" rule. */
+	primaryLanguage?: string;
 }
 
 /** A scheme's readable name: its label (preferring `lang` when given), else its Dublin Core title,
@@ -99,6 +102,22 @@ export interface Concept extends ConceptDraft {
 	/** IRIs of the `skos:related` concepts this concept states (the inverse is stated on the other concept). */
 	related?: string[];
 	mappings?: ConceptMapping[];
+	/** Machine-translation provenance (STORY-670): one entry per `(field, lang)` still unreviewed
+	 *  since it was translated; absent or missing an entry means no mark for that pair. */
+	translationMarks?: TranslationMark[];
+}
+
+/** One `rse:translation` blank node read off a concept. */
+export interface TranslationMark {
+	field: string;
+	lang: string;
+	provider: string;
+	at: string;
+}
+
+/** Whether `field`/`lang` on `concept` carries an unreviewed machine-translation mark. */
+export function isMachineTranslated(concept: Pick<Concept, 'translationMarks'>, field: string, lang: string): boolean {
+	return (concept.translationMarks ?? []).some((m) => m.field === field && m.lang === lang);
 }
 
 /** The lifecycle moves one step forward; nothing goes back and retired is final. */
@@ -330,6 +349,12 @@ export function filterConcepts(concepts: Concept[], filter: ConceptFilter): Conc
 			.concat(c.definitions.map((d) => d.text), c.notation ?? []);
 		return haystack.some((text) => normaliseLabel(text).includes(wanted));
 	});
+}
+
+/** Every concept of `schemeIri`, in input order; a schemeless concept (`schemeIri === ''`) never matches,
+ *  even when `schemeIri` itself is `''`. Shared by the taxonomy outline and the bulk Translate scheme action. */
+export function conceptsInScheme(concepts: Concept[], schemeIri: string): Concept[] {
+	return concepts.filter((c) => c.schemeIri !== '' && c.schemeIri === schemeIri);
 }
 
 /** Adds `text` as an alternative label unless the concept already carries it in any label role. */

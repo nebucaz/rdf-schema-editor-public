@@ -42,8 +42,8 @@ func TestConfigHandler_Get(t *testing.T) {
 			if body["devLoginEnabled"] != tc.devLogin {
 				t.Errorf("devLoginEnabled = %v, want %v", body["devLoginEnabled"], tc.devLogin)
 			}
-			if len(body) != 4 {
-				t.Errorf("body = %v, want exactly four fields (no secrets)", body)
+			if len(body) != 5 {
+				t.Errorf("body = %v, want exactly five fields (no secrets)", body)
 			}
 		})
 	}
@@ -106,5 +106,26 @@ func TestConfigHandler_ServiceNowExposesOnlyThePublicSettings(t *testing.T) {
 	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
 	if !strings.Contains(off.Body.String(), `"serviceNow":{"enabled":false`) {
 		t.Errorf("the integration should read as off by default: %s", off.Body.String())
+	}
+}
+
+func TestConfigHandler_TranslationExposesOnlyTheEnabledFlag(t *testing.T) {
+	w := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).WithTranslation(TranslationPublic{Enabled: true}).
+		Get(w, httptest.NewRequest(http.MethodGet, "/config", nil))
+	var body struct {
+		Translation map[string]any `json:"translation"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Translation) != 1 || body.Translation["enabled"] != true {
+		t.Errorf("translation = %v, want exactly {enabled: true}", body.Translation)
+	}
+
+	off := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
+	if !strings.Contains(off.Body.String(), `"translation":{"enabled":false}`) {
+		t.Errorf("translation should read as off by default: %s", off.Body.String())
 	}
 }

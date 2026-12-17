@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SparqlConnector } from './sparql-connector';
 import { namespaceGraphs } from '#lib/config.js';
-import { NAMESPACE_VOCABULARY_PREDICATE_IRI, SKOS } from '#lib/utils/iri.js';
+import { NAMESPACE_VOCABULARY_PREDICATE_IRI, PRIMARY_LANGUAGE_PREDICATE_IRI, SKOS } from '#lib/utils/iri.js';
 import type { ImportWrites } from './skos-import-apply';
 import type { ConceptDraft } from './skos-concept';
 
@@ -86,6 +86,42 @@ describe('SparqlConnector.applyImportPlan (STORY-417)', () => {
 		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#label> "Glossary"@en`);
 		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#label> "Glossar"@de`);
 		expect(u).toContain(`<${SCHEME}> <http://www.w3.org/2000/01/rdf-schema#comment> "Terms"@en`);
+	});
+
+	it('writes rse:primaryLanguage for a newly inserted scheme when writes.primaryLanguage is set (STORY-680)', async () => {
+		const m = mockFetch();
+		vi.stubGlobal('fetch', m.fn);
+		await connector().applyImportPlan(
+			CORE,
+			writes({
+				primaryLanguage: 'de',
+				schemes: [{ iri: SCHEME, mode: 'insert', scheme: { iri: SCHEME, name: [{ text: 'Glossary', lang: '' }], description: [], title: '', creator: '', publisher: '', rights: '' } }]
+			})
+		);
+		expect(m.updates[0]).toContain(`<${SCHEME}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> "de"`);
+	});
+
+	it('never writes rse:primaryLanguage for a scheme being updated, even when writes.primaryLanguage is set (STORY-680)', async () => {
+		const m = mockFetch();
+		vi.stubGlobal('fetch', m.fn);
+		await connector().applyImportPlan(
+			CORE,
+			writes({
+				primaryLanguage: 'de',
+				schemes: [{ iri: SCHEME, mode: 'update', scheme: { iri: SCHEME, name: [{ text: 'Glossary', lang: '' }], description: [], title: '', creator: '', publisher: '', rights: '' } }]
+			})
+		);
+		expect(m.updates[0]).not.toContain(PRIMARY_LANGUAGE_PREDICATE_IRI);
+	});
+
+	it('writes no rse:primaryLanguage for a new scheme when writes.primaryLanguage is absent (STORY-680)', async () => {
+		const m = mockFetch();
+		vi.stubGlobal('fetch', m.fn);
+		await connector().applyImportPlan(
+			CORE,
+			writes({ schemes: [{ iri: SCHEME, mode: 'insert', scheme: { iri: SCHEME, name: [{ text: 'Glossary', lang: '' }], description: [], title: '', creator: '', publisher: '', rights: '' } }] })
+		);
+		expect(m.updates[0]).not.toContain(PRIMARY_LANGUAGE_PREDICATE_IRI);
 	});
 
 	it('writes skos:hasTopConcept beside topConceptOf for a top concept (STORY-445)', async () => {

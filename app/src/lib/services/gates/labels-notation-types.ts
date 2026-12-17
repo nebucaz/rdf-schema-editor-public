@@ -6,12 +6,19 @@
 import { conceptTitle, type Concept, type LangText } from '../skos-concept';
 import type { Gate, GateFinding, GateSeverity } from './types';
 
-const finding = (gateId: string, severity: GateSeverity, iri: string, message: string): GateFinding => ({
+const finding = (
+	gateId: string,
+	severity: GateSeverity,
+	iri: string,
+	message: string,
+	extra?: Pick<GateFinding, 'missingLanguages'>
+): GateFinding => ({
 	gateId,
 	stage: 'vocabulary',
 	severity,
 	elementIri: iri,
-	message
+	message,
+	...extra
 });
 
 /** Well-formed BCP 47 (RFC 5646) tag: language, extlang, script, region, variants, extensions and private use; or a private-use-only tag. */
@@ -49,11 +56,23 @@ export const incompleteLanguageCoverageGate: Gate = {
 			return cs.flatMap((c) => {
 				const prefs = tags(c.prefLabels);
 				const defs = tags(c.definitions);
+				const missingLanguages: string[] = [];
 				const gaps = set.flatMap((lang) => {
 					const missing = [...(prefs.has(lang) ? [] : ['preferred label']), ...(defs.has(lang) ? [] : ['definition'])];
+					if (missing.length) missingLanguages.push(lang);
 					return missing.length ? [`${lang}: ${missing.join(' and ')}`] : [];
 				});
-				return gaps.length ? [finding('incomplete-language-coverage', 'info', c.iri, `"${conceptTitle(c)}" is missing text in a language its scheme uses (${gaps.join('; ')}).`)] : [];
+				return gaps.length
+					? [
+							finding(
+								'incomplete-language-coverage',
+								'info',
+								c.iri,
+								`"${conceptTitle(c)}" is missing text in a language its scheme uses (${gaps.join('; ')}).`,
+								{ missingLanguages }
+							)
+						]
+					: [];
 			});
 		});
 	}

@@ -3,6 +3,7 @@ import {
 	COMMON_LANG_TAGS,
 	CONCEPT_STATUSES,
 	addAlternativeLabel,
+	conceptsInScheme,
 	conceptTitle,
 	filterConcepts,
 	isValidLangTag,
@@ -15,6 +16,7 @@ import {
 	type Concept,
 	canTransition,
 	findSimilarConcepts,
+	isMachineTranslated,
 	nextStatuses,
 	normaliseLabel,
 	validateConceptDraft,
@@ -354,5 +356,67 @@ describe('taggedTexts (STORY-484)', () => {
 
 	it('leaves an untagged text bare', () => {
 		expect(taggedTexts([{ text: 'Plain', lang: '' }])).toEqual(['Plain']);
+	});
+});
+
+describe('isMachineTranslated (STORY-670)', () => {
+	const concept = (over: Partial<Concept> = {}): Concept => ({
+		...draft(),
+		iri: 'http://x/vocab#C',
+		created: '',
+		modified: '',
+		deprecatedOn: '',
+		...over
+	});
+
+	it('reflects exactly the stored marks', () => {
+		const c = concept({
+			translationMarks: [{ field: 'prefLabel', lang: 'de', provider: 'DeepL', at: '2026-12-17T10:00:00Z' }]
+		});
+		expect(isMachineTranslated(c, 'prefLabel', 'de')).toBe(true);
+	});
+
+	it('has no false positive for a language/field never translated', () => {
+		const c = concept({
+			translationMarks: [{ field: 'prefLabel', lang: 'de', provider: 'DeepL', at: '2026-12-17T10:00:00Z' }]
+		});
+		expect(isMachineTranslated(c, 'prefLabel', 'fr')).toBe(false);
+		expect(isMachineTranslated(c, 'definition', 'de')).toBe(false);
+	});
+
+	it('is false when the concept has no translation marks at all', () => {
+		expect(isMachineTranslated(concept(), 'prefLabel', 'de')).toBe(false);
+	});
+});
+
+describe('conceptsInScheme (STORY-672)', () => {
+	const concept = (iri: string, schemeIri: string): Concept => ({
+		...draft({ schemeIri }),
+		iri,
+		created: '',
+		modified: '',
+		deprecatedOn: ''
+	});
+
+	it('returns an empty array for an empty concept list', () => {
+		expect(conceptsInScheme([], 'http://x/vocab#Scheme')).toEqual([]);
+	});
+
+	it('returns only the concepts whose schemeIri matches, in input order', () => {
+		const a = concept('http://x/vocab#A', 'http://x/vocab#S1');
+		const b = concept('http://x/vocab#B', 'http://x/vocab#S2');
+		const c = concept('http://x/vocab#C', 'http://x/vocab#S1');
+		expect(conceptsInScheme([a, b, c], 'http://x/vocab#S1')).toEqual([a, c]);
+	});
+
+	it('returns an empty array when nothing matches', () => {
+		const a = concept('http://x/vocab#A', 'http://x/vocab#S1');
+		expect(conceptsInScheme([a], 'http://x/vocab#S2')).toEqual([]);
+	});
+
+	it('never includes a schemeless concept, even when asked for an empty schemeIri', () => {
+		const schemeless = concept('http://x/vocab#A', '');
+		expect(conceptsInScheme([schemeless], '')).toEqual([]);
+		expect(conceptsInScheme([schemeless], 'http://x/vocab#S1')).toEqual([]);
 	});
 });

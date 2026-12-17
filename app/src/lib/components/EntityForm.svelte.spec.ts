@@ -97,9 +97,14 @@ describe('EntityForm — defining concept (ontology-pipeline STORY-325)', () => 
 		replacedBy: '', deprecationReason: '', created: '', modified: '', deprecatedOn: ''
 	};
 
-	it('offers no concept field when the vocabulary has no concepts', () => {
+	it('offers no concept field when there is no vocabulary at all', () => {
 		setup();
 		expect(screen.queryByLabelText('Defined by concept')).toBeNull();
+	});
+
+	it('offers the concept field once a vocabulary exists, even with no concepts in it yet', () => {
+		setup({ vocabularyExists: true });
+		expect(screen.getByLabelText('Defined by concept')).toBeTruthy();
 	});
 
 	it('suggests a matching concept while the new class is named and submits the chosen one', async () => {

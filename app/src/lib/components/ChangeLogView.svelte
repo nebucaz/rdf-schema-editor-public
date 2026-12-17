@@ -1,7 +1,9 @@
 <script lang="ts">
 	/** The change log: who, when, what and why, filtered by term, competency question and version
 	 *  (ontology-pipeline STORY-331). The filters are sent to the server; the view only holds their inputs. */
+	import { changeLogToCsv, changeLogToJson, changeLogToMarkdown, exportFilename, type ExportKind } from '#lib/services/change-log-export.js';
 	import type { ChangeLogFilter, ChangeLogItem } from '#lib/services/change-log.js';
+	import { downloadFile } from '#lib/utils/download.js';
 
 	interface Props {
 		entries: ChangeLogItem[];
@@ -14,6 +16,7 @@
 	let question = $state('');
 	let version = $state('');
 	let busy = $state(false);
+	let exportOpen = $state(false);
 
 	async function apply(event: SubmitEvent) {
 		event.preventDefault();
@@ -30,14 +33,49 @@
 	}
 
 	const shortName = (iri: string) => iri.split(/[#/]/).pop() ?? iri;
+
+	/** Exports what is on screen: `entries` already reflects the active Term/Question/Version filter. */
+	const EXPORTS: Record<ExportKind, { label: string; mime: string; build: (e: ChangeLogItem[]) => string }> = {
+		csv: { label: 'CSV', mime: 'text/csv;charset=utf-8', build: changeLogToCsv },
+		json: { label: 'JSON', mime: 'application/json', build: changeLogToJson },
+		md: { label: 'Markdown', mime: 'text/markdown;charset=utf-8', build: changeLogToMarkdown }
+	};
+
+	function exportAs(kind: ExportKind) {
+		exportOpen = false;
+		const { mime, build } = EXPORTS[kind];
+		downloadFile(exportFilename(kind, new Date()), build(entries), mime);
+	}
 </script>
 
-<form class="filters" onsubmit={apply}>
-	<label>Term (IRI)<input type="text" bind:value={term} /></label>
-	<label>Question (IRI)<input type="text" bind:value={question} /></label>
-	<label>Version<input type="text" bind:value={version} /></label>
-	<button type="submit" disabled={busy}>Filter</button>
-</form>
+<div class="toolbar">
+	<form class="filters" onsubmit={apply}>
+		<label>Term (IRI)<input type="text" bind:value={term} /></label>
+		<label>Question (IRI)<input type="text" bind:value={question} /></label>
+		<label>Version<input type="text" bind:value={version} /></label>
+		<button type="submit" disabled={busy}>Filter</button>
+	</form>
+
+	<div class="export">
+		<button
+			type="button"
+			class="export-btn"
+			aria-haspopup="menu"
+			aria-expanded={exportOpen}
+			disabled={entries.length === 0}
+			onclick={() => (exportOpen = !exportOpen)}
+		>
+			Export
+		</button>
+		{#if exportOpen && entries.length > 0}
+			<div class="export-menu" role="menu">
+				{#each Object.entries(EXPORTS) as [kind, exportEntry] (kind)}
+					<button type="button" role="menuitem" onclick={() => exportAs(kind as ExportKind)}>{exportEntry.label}</button>
+				{/each}
+			</div>
+		{/if}
+	</div>
+</div>
 
 {#if entries.length === 0}
 	<p class="empty">No entries.</p>
@@ -66,12 +104,67 @@
 {/if}
 
 <style>
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 0.6rem;
+		margin-bottom: 0.75rem;
+	}
+
 	.filters {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: 0.6rem;
-		margin-bottom: 0.75rem;
+	}
+
+	.export {
+		position: relative;
+	}
+
+	.export-btn {
+		padding: 0.4rem 0.9rem;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background: transparent;
+		color: var(--color-text);
+		font-size: 0.9rem;
+		cursor: pointer;
+	}
+
+	.export-btn:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.export-menu {
+		position: absolute;
+		top: 100%;
+		right: 0;
+		z-index: 10;
+		display: flex;
+		flex-direction: column;
+		min-width: 9rem;
+		margin-top: 0.25rem;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background: var(--color-bg-secondary);
+	}
+
+	.export-menu button {
+		padding: 0.45rem 0.8rem;
+		border: none;
+		background: transparent;
+		color: var(--color-text);
+		font-size: 0.85rem;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.export-menu button:hover {
+		background: var(--color-border);
 	}
 
 	label {

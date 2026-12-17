@@ -3729,6 +3729,7 @@
 		initialNamespaceBaseIri={activeNamespaceBaseIri()}
 		existingOptions={addEntityExistingOptions}
 		concepts={formConcepts}
+		vocabularyExists={hasVocabularyNamespace(namespaceStore.namespaces)}
 		submitLabel="Create"
 		onCancel={() => {
 			showAddEntity = false;
@@ -3751,6 +3752,7 @@
 		namespaceOptions={namespaceStore.namespaces}
 		initialNamespaceBaseIri={activeNamespaceBaseIri()}
 		concepts={formConcepts}
+		vocabularyExists={hasVocabularyNamespace(namespaceStore.namespaces)}
 		submitLabel="Create"
 		onCancel={() => (pendingEntityFromConnection = null)}
 		onSubmit={handleCreateEntityFromConnectionSubmit}
@@ -3788,6 +3790,7 @@
 			subclassRequiredAttributes={editEntitySubclassRequiredAttributes}
 			subclassAttributeValues={editEntitySubclassAttributeValues}
 			concepts={formConcepts}
+			vocabularyExists={hasVocabularyNamespace(namespaceStore.namespaces)}
 			initialConceptIri={lastClassConcepts.get(editingNode.data.classIri) ?? ''}
 			gateFindings={editEntityGateFindings}
 			disjointWith={editEntityDisjoint}

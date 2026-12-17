@@ -54,8 +54,14 @@ describe('SparqlConnector governance (STORY-331)', () => {
 		expect(u).toContain(`GRAPH <${SCHEMA}>`);
 		expect(u).toContain(`<${CORE}> <${NAMESPACE_STEWARD_PREDICATE_IRI}> ?old`);
 		expect(u).toContain('"Ann \\"A\\""');
-		expect(u).toContain(`<${OWL_VERSION_INFO_IRI}> "1.0.0"`);
 		expect(u).not.toContain(`<${NAMESPACE_AUTHORITY_PREDICATE_IRI}> ""`);
+	});
+
+	it('never writes owl:versionInfo: that is Release alone to decide (STORY-656)', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().updateNamespaceGovernance(CORE, { steward: 'Ann', authority: '', maturity: 'pilot', version: '1.0.0' });
+		expect(updates[0]).not.toContain(OWL_VERSION_INFO_IRI);
 	});
 
 	it('refuses an invalid version and an unsafe IRI', async () => {

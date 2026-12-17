@@ -12,9 +12,15 @@ import {
 	SCHEME_DECISIONS_PREDICATE_IRI,
 	SCHEME_OUT_OF_SCOPE_PREDICATE_IRI,
 	SCHEME_STAKEHOLDERS_PREDICATE_IRI,
+	PRIMARY_LANGUAGE_PREDICATE_IRI,
 	SKOS,
 	conceptIri,
-	conceptSchemeIri
+	conceptSchemeIri,
+	TRANSLATION_PREDICATE_IRI,
+	TRANSLATION_FIELD_PREDICATE_IRI,
+	TRANSLATION_LANG_PREDICATE_IRI,
+	TRANSLATION_PROVIDER_PREDICATE_IRI,
+	TRANSLATION_AT_PREDICATE_IRI
 } from '#lib/utils/iri.js';
 
 const CORE = 'http://example.org/core';
@@ -201,6 +207,71 @@ describe('SparqlConnector — concept schemes (STORY-322, language STORY-620)', 
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).toContain(`DELETE WHERE { GRAPH <${VOCAB}> { <${scheme}> rdfs:comment ?old`);
 		expect(updates[0]).toContain('rdfs:comment "Terms"@en');
+	});
+});
+
+describe('SparqlConnector — scheme primary language (auto-translate-voc STORY-680)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const scheme = `${VOCAB}#GlossaryScheme`;
+
+	it('insertConceptScheme writes rse:primaryLanguage when given one', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().insertConceptScheme(CORE, { name: [{ text: 'Glossary', lang: '' }], description: [], primaryLanguage: 'EN' });
+		expect(updates[0]).toContain(`<${PRIMARY_LANGUAGE_PREDICATE_IRI}> "en"`);
+	});
+
+	it('insertConceptScheme writes no rse:primaryLanguage when none is given', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().insertConceptScheme(CORE, { name: [{ text: 'Glossary', lang: '' }], description: [] });
+		expect(updates[0]).not.toContain(PRIMARY_LANGUAGE_PREDICATE_IRI);
+	});
+
+	it('insertConceptScheme refuses an invalid primary language tag', async () => {
+		vi.stubGlobal('fetch', mockFetch().fn);
+		await expect(
+			connector().insertConceptScheme(CORE, { name: [{ text: 'Glossary', lang: '' }], description: [], primaryLanguage: '??' })
+		).rejects.toThrow(/Invalid language tag/);
+	});
+
+	it('fetchConceptSchemes reads rse:primaryLanguage, and it is absent when the scheme has none', async () => {
+		vi.stubGlobal('fetch', mockFetch({
+			select: () => [
+				{ s: { value: scheme }, p: { value: SKOS.prefLabel }, o: { value: 'Glossary' } },
+				{ s: { value: scheme }, p: { value: PRIMARY_LANGUAGE_PREDICATE_IRI }, o: { value: 'en' } }
+			]
+		}).fn);
+		const [s] = await connector().fetchConceptSchemes(CORE);
+		expect(s.primaryLanguage).toBe('en');
+
+		vi.stubGlobal('fetch', mockFetch({ select: () => [{ s: { value: scheme }, p: { value: SKOS.prefLabel }, o: { value: 'Glossary' } }] }).fn);
+		const [s2] = await connector().fetchConceptSchemes(CORE);
+		expect(s2.primaryLanguage).toBeUndefined();
+	});
+
+	it('updateConceptSchemePrimaryLanguage replaces the single triple, lower-cased', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConceptSchemePrimaryLanguage(CORE, scheme, 'DE');
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain(`DELETE WHERE { GRAPH <${VOCAB}> { <${scheme}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> ?old`);
+		expect(updates[0]).toContain(`<${PRIMARY_LANGUAGE_PREDICATE_IRI}> "de"`);
+	});
+
+	it('updateConceptSchemePrimaryLanguage with an empty tag only clears it', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConceptSchemePrimaryLanguage(CORE, scheme, '');
+		expect(updates[0]).toContain('DELETE WHERE');
+		expect(updates[0]).not.toContain('INSERT DATA');
+	});
+
+	it('updateConceptSchemePrimaryLanguage refuses an invalid tag and an unknown scheme', async () => {
+		vi.stubGlobal('fetch', mockFetch({ exists: true }).fn);
+		await expect(connector().updateConceptSchemePrimaryLanguage(CORE, scheme, '??')).rejects.toThrow(/Invalid language tag/);
+		vi.stubGlobal('fetch', mockFetch({ exists: false }).fn);
+		await expect(connector().updateConceptSchemePrimaryLanguage(CORE, scheme, 'en')).rejects.toThrow(/not found/i);
 	});
 });
 
@@ -402,6 +473,22 @@ describe('SparqlConnector — concepts (STORY-322)', () => {
 		expect(concepts[0].editorialNote).toEqual(['N1']);
 	});
 
+	it('fetchConcepts reads translation provenance marks (STORY-670)', async () => {
+		const c = `${VOCAB}#X`;
+		const bn = { value: '_:b0' };
+		vi.stubGlobal('fetch', mockFetch({
+			select: () => [
+				{ c: { value: c }, p: { value: SKOS.prefLabel }, o: { value: 'X' }, lang: { value: 'en' } },
+				{ c: { value: c }, p: { value: TRANSLATION_PREDICATE_IRI }, o: bn,
+					markField: { value: 'prefLabel' }, markLang: { value: 'de' }, markProvider: { value: 'DeepL' }, markAt: { value: '2026-12-17T10:00:00Z' } }
+			]
+		}).fn);
+		const { concepts } = await connector().fetchConcepts(CORE);
+		expect(concepts[0].translationMarks).toEqual([
+			{ field: 'prefLabel', lang: 'de', provider: 'DeepL', at: '2026-12-17T10:00:00Z' }
+		]);
+	});
+
 	it('fetchConcepts reads notation (STORY-406)', async () => {
 		const c = `${VOCAB}#X`;
 		vi.stubGlobal('fetch', mockFetch({
@@ -485,6 +572,14 @@ describe('SparqlConnector — concepts (STORY-322)', () => {
 	it('updateConcept refuses a concept that does not exist', async () => {
 		vi.stubGlobal('fetch', mockFetch({ exists: false }).fn);
 		await expect(connector().updateConcept(CORE, `${VOCAB}#Nope`, draft)).rejects.toThrow(/not found/i);
+	});
+
+	it('updateConcept keeps translation provenance marks across an ordinary save (STORY-670)', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, `${VOCAB}#BankFinance`, draft);
+		const keep = updates[0].match(/NOT IN \(([^)]*)\)/)![1];
+		expect(keep).toContain(TRANSLATION_PREDICATE_IRI);
 	});
 
 	it('fetchConcepts is one paged query that reads every triple, not one row per label combination', async () => {
@@ -590,6 +685,155 @@ describe('SparqlConnector — concepts (STORY-322)', () => {
 	it('countConcepts is 0 when GraphDB returns no row (STORY-443)', async () => {
 		vi.stubGlobal('fetch', mockFetch({ select: () => [] }).fn);
 		expect(await connector().countConcepts(CORE)).toBe(0);
+	});
+});
+
+describe('SparqlConnector — translation provenance (STORY-670)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const concept = `${VOCAB}#BankFinance`;
+
+	it('markConceptTranslated writes one provenance blank node in the concept\'s own vocab graph', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptTranslated(CORE, concept, 'prefLabel', 'de', 'DeepL', '2026-12-17T10:00:00Z');
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain(`GRAPH <${VOCAB}>`);
+		expect(u).toContain(`<${concept}> <${TRANSLATION_PREDICATE_IRI}>`);
+		expect(u).toContain(`<${TRANSLATION_FIELD_PREDICATE_IRI}> "prefLabel"`);
+		expect(u).toContain(`<${TRANSLATION_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain(`<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "DeepL"`);
+		expect(u).toContain(`<${TRANSLATION_AT_PREDICATE_IRI}> "2026-12-17T10:00:00Z"^^xsd:dateTime`);
+	});
+
+	it('markConceptTranslated clears any existing mark for the same (field, lang) first, so re-translating never leaves two marks', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptTranslated(CORE, concept, 'prefLabel', 'de', 'Claude', '2026-12-17T11:00:00Z');
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain('DELETE WHERE');
+		expect(updates[0]).toContain(`<${concept}> <${TRANSLATION_PREDICATE_IRI}> ?bn`);
+		expect(updates[0]).toContain(`?bn <${TRANSLATION_FIELD_PREDICATE_IRI}> "prefLabel"`);
+		expect(updates[0]).toContain(`?bn <${TRANSLATION_LANG_PREDICATE_IRI}> "de"`);
+	});
+
+	it('markConceptTranslated escapes the provider name', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptTranslated(CORE, concept, 'definition', 'fr', 'Weird "Provider"', '2026-12-17T10:00:00Z');
+		expect(updates[0]).toContain(`<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "Weird \\"Provider\\""`);
+	});
+
+	it('clearConceptTranslationMark removes exactly the (field, lang) mark, not other marks on the same concept', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().clearConceptTranslationMark(CORE, concept, 'prefLabel', 'de');
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`GRAPH <${VOCAB}>`);
+		expect(u).toContain(`<${concept}> <${TRANSLATION_PREDICATE_IRI}> ?bn`);
+		expect(u).toContain(`?bn <${TRANSLATION_FIELD_PREDICATE_IRI}> "prefLabel"`);
+		expect(u).toContain(`?bn <${TRANSLATION_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain('?bn ?p ?o');
+	});
+
+	it('updateConcept writes the draft and marks a field translated in one update (STORY-671)', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, concept, { ...draft, prefLabels: [...draft.prefLabels, { text: 'Bank', lang: 'de' }] }, {
+			markTranslated: { field: 'prefLabel', lang: 'de', provider: 'Machine translation', at: '2026-12-17T10:00:00Z' }
+		});
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('"Bank"@de');
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`?bn <${TRANSLATION_FIELD_PREDICATE_IRI}> "prefLabel"`);
+		expect(u).toContain(`?bn <${TRANSLATION_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain(`<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "Machine translation"`);
+		expect(u).toContain(`<${TRANSLATION_AT_PREDICATE_IRI}> "2026-12-17T10:00:00Z"^^xsd:dateTime`);
+	});
+
+	it('updateConcept without markTranslated behaves exactly as before (one update, no mark ops)', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, concept, draft);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).not.toContain(TRANSLATION_FIELD_PREDICATE_IRI);
+	});
+});
+
+describe('SparqlConnector.bulkTranslateConcepts (STORY-673)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const a = `${VOCAB}#A`;
+	const b = `${VOCAB}#B`;
+
+	it('writes every entry\'s field value and provenance mark in one update', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().bulkTranslateConcepts(
+			CORE,
+			[
+				{ conceptIri: a, field: 'prefLabel', lang: 'de', text: 'Kunde' },
+				{ conceptIri: a, field: 'definition', lang: 'de', text: 'Ein Käufer.' },
+				{ conceptIri: b, field: 'prefLabel', lang: 'de', text: 'Bestellung' }
+			],
+			'DeepL',
+			'2026-12-17T10:00:00Z'
+		);
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain(`<${a}> <${SKOS.prefLabel}> "Kunde"@de`);
+		expect(u).toContain(`<${a}> <${SKOS.definition}> "Ein Käufer."@de`);
+		expect(u).toContain(`<${b}> <${SKOS.prefLabel}> "Bestellung"@de`);
+		expect(u).toContain(`<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "DeepL"`);
+		expect(u).toContain(`<${TRANSLATION_AT_PREDICATE_IRI}> "2026-12-17T10:00:00Z"^^xsd:dateTime`);
+		// Each entry's markConceptTranslatedOps contributes a clear pattern plus the new mark, so 2 occurrences per entry.
+		const escaped = TRANSLATION_FIELD_PREDICATE_IRI.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		expect((u.match(new RegExp(escaped, 'g')) ?? []).length).toBe(6);
+	});
+
+	it('clears any existing value for that (concept, field, lang) before inserting the new one', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().bulkTranslateConcepts(CORE, [{ conceptIri: a, field: 'prefLabel', lang: 'de', text: 'Kunde' }], 'DeepL', '2026-12-17T10:00:00Z');
+		const u = updates[0];
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`<${a}> <${SKOS.prefLabel}> ?old`);
+	});
+
+	it('touches the scheme once per concept even with several accepted fields on it', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().bulkTranslateConcepts(
+			CORE,
+			[
+				{ conceptIri: a, field: 'prefLabel', lang: 'de', text: 'Kunde' },
+				{ conceptIri: a, field: 'definition', lang: 'de', text: 'Ein Käufer.' }
+			],
+			'DeepL',
+			'2026-12-17T10:00:00Z'
+		);
+		const pattern = `<${a}> <${SKOS.inScheme}> ?scheme`;
+		const occurrences = updates[0].split(pattern).length - 1;
+		expect(occurrences).toBe(1);
+	});
+
+	it('sends nothing for an empty entry list', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().bulkTranslateConcepts(CORE, [], 'DeepL', '2026-12-17T10:00:00Z');
+		expect(fn).not.toHaveBeenCalled();
+		expect(updates).toHaveLength(0);
+	});
+
+	it('refuses an unsafe concept IRI before any request', async () => {
+		const { fn } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await expect(
+			connector().bulkTranslateConcepts(CORE, [{ conceptIri: 'http://x/> } DROP', field: 'prefLabel', lang: 'de', text: 'x' }], 'DeepL', '2026-12-17T10:00:00Z')
+		).rejects.toThrow();
+		expect(fn).not.toHaveBeenCalled();
 	});
 });
 

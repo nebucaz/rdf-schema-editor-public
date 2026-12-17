@@ -42,7 +42,14 @@ export interface ServiceNowConfig {
 const NO_SERVICE_NOW: ServiceNowConfig = { enabled: false, name: '', bulkCap: 0, syncEnabled: false };
 
 export type RuntimeConfigResult =
-	| { ok: true; defaultNamespaceBaseIri: string; devLoginEnabled: boolean; issueTracker: IssueTrackerConfig; serviceNow: ServiceNowConfig }
+	| {
+			ok: true;
+			defaultNamespaceBaseIri: string;
+			devLoginEnabled: boolean;
+			issueTracker: IssueTrackerConfig;
+			serviceNow: ServiceNowConfig;
+			translationEnabled: boolean;
+	  }
 	| { ok: false; message: string };
 
 /** Fetches and validates `/api/config`; never throws — a failure comes back as `{ ok: false }`. */
@@ -56,6 +63,7 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			devLoginEnabled?: unknown;
 			issueTracker?: { name?: unknown; enabled?: unknown } | null;
 			serviceNow?: { enabled?: unknown; name?: unknown; bulkCap?: unknown; syncEnabled?: unknown } | null;
+			translation?: { enabled?: unknown } | null;
 		};
 		if (typeof body.defaultNamespaceBaseIri !== 'string' || !body.defaultNamespaceBaseIri) {
 			return { ok: false, message: `GET ${url} returned no defaultNamespaceBaseIri` };
@@ -73,7 +81,8 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 				name: typeof body.serviceNow?.name === 'string' ? body.serviceNow.name : '',
 				bulkCap: typeof body.serviceNow?.bulkCap === 'number' ? body.serviceNow.bulkCap : 0,
 				syncEnabled: body.serviceNow?.syncEnabled === true
-			}
+			},
+			translationEnabled: body.translation?.enabled === true
 		};
 	} catch (e) {
 		return { ok: false, message: e instanceof Error ? e.message : String(e) };
@@ -94,6 +103,9 @@ export const ISSUE_TRACKER: IssueTrackerConfig = loaded?.ok ? loaded.issueTracke
 
 /** The ServiceNow ticket integration; off until loaded and in tests and builds. */
 export const SERVICE_NOW: ServiceNowConfig = loaded?.ok ? loaded.serviceNow : NO_SERVICE_NOW;
+
+/** Whether a translation provider is configured (`POST /api/translation/translate`); false until loaded and in tests/builds. */
+export const TRANSLATION_ENABLED: boolean = loaded?.ok ? loaded.translationEnabled : false;
 
 /**
  * The default (pre-existing, backend-configured) namespace's base IRI — the single seed value every
@@ -146,6 +158,15 @@ export function namespaceGraphs(baseIri: string, options?: { vocab?: boolean }):
 export function namespaceOfVocabGraph(graphIri: string): string | null {
 	const suffix = '/vocab';
 	return graphIri.endsWith(suffix) ? graphIri.slice(0, -suffix.length) : null;
+}
+
+/** A concept/scheme/collection IRI (`<base>/vocab#Local`, minted by `conceptIri`/`conceptSchemeIri`/
+ *  `collectionIri` in `iri.ts`) already encodes its owning vocabulary namespace, so the ConceptPicker
+ *  (ontology-pipeline STORY-664) can show which vocabulary a merged concept came from without a server
+ *  round trip. `null` when the IRI has no `#` (so no `/vocab` graph can be recovered from it). */
+export function namespaceOfConceptIri(conceptIri: string): string | null {
+	const hashIndex = conceptIri.indexOf('#');
+	return hashIndex === -1 ? null : namespaceOfVocabGraph(conceptIri.slice(0, hashIndex));
 }
 
 const DEFAULT_GRAPHS = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);

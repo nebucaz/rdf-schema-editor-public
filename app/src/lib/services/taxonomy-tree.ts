@@ -3,7 +3,7 @@
  * the read-only `rdfs:subClassOf` tree of one namespace. Pure; nothing here reads or writes GraphDB.
  */
 import { conceptNamespaceBaseIri } from './concept-relations';
-import { conceptTitle, type Concept } from './skos-concept';
+import { conceptsInScheme, conceptTitle, type Concept } from './skos-concept';
 import type { FetchedSchema } from './sparql-connector';
 
 export type TaxonomyMarker = 'orphan' | 'cycle' | 'multiple-parents' | 'top-with-broader';
@@ -49,7 +49,7 @@ function cycleMembers(inScheme: Map<string, Concept>): Set<string> {
 /** The `skos:broader` outline of one scheme (`''` = concepts without a scheme). Roots are the concepts with no
  *  broader concept in the scheme; whatever no root reaches is caught in a cycle and is shown, marked, as extra roots. */
 export function buildTaxonomy(concepts: Concept[], schemeIri: string): TaxonomyNode[] {
-	const inScheme = new Map(concepts.filter((c) => c.schemeIri === schemeIri).map((c) => [c.iri, c]));
+	const inScheme = new Map(conceptsInScheme(concepts, schemeIri).map((c) => [c.iri, c]));
 	const children = new Map<string, Concept[]>();
 	for (const c of inScheme.values()) {
 		for (const p of parentsIn(c, inScheme)) children.set(p, [...(children.get(p) ?? []), c]);

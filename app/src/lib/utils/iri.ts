@@ -385,8 +385,18 @@ export const SCHEME_PURPOSE_PREDICATE_IRI = `${SCHEMA_NAMESPACE}purpose`;
 export const SCHEME_DECISIONS_PREDICATE_IRI = `${SCHEMA_NAMESPACE}decisionsSupported`;
 export const SCHEME_OUT_OF_SCOPE_PREDICATE_IRI = `${SCHEMA_NAMESPACE}outOfScope`;
 export const SCHEME_STAKEHOLDERS_PREDICATE_IRI = `${SCHEMA_NAMESPACE}stakeholders`;
+/** A scheme's deliberately chosen "master" language (auto-translate-voc STORY-680), preferred by
+ *  Translate over the implicit "first array entry" rule when a concept has text in it. */
+export const PRIMARY_LANGUAGE_PREDICATE_IRI = `${SCHEMA_NAMESPACE}primaryLanguage`;
 /** Class to its defining concept (STORY-325), in the class's own schema graph. */
 export const CLASS_DEFINED_BY_CONCEPT_PREDICATE_IRI = `${SCHEMA_NAMESPACE}definedByConcept`;
+/** Machine-translation provenance (auto-translate-voc STORY-670): a blank node per translated
+ *  `(field, lang)` hanging off the concept, in the concept's own vocab graph. */
+export const TRANSLATION_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translation`;
+export const TRANSLATION_FIELD_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationField`;
+export const TRANSLATION_LANG_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationLang`;
+export const TRANSLATION_PROVIDER_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationProvider`;
+export const TRANSLATION_AT_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationAt`;
 
 /** e.g. "Bank" + "finance" -> `<core>/vocab#BankFinance`; minted once from the preferred label, never rewritten. */
 export function conceptIri(label: string, disambiguation: string, coreBaseIri: string): string {

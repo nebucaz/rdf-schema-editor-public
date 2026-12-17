@@ -28,6 +28,10 @@ import (
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/preferences"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/servicenow"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/sync"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation/compat"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation/deepl"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation/llm"
 )
 
 func main() {
@@ -48,6 +52,27 @@ func main() {
 	}
 	if snSettings.Enabled() {
 		log.Printf("ServiceNow integration configured (%s, sync enabled: %t)", snSettings.Table, snSettings.SyncEnabled)
+	}
+
+	// An empty TRANSLATION_PROVIDER leaves the feature off with no error; a set but incomplete one
+	// (missing the matching API key) refuses startup, same shape as ServiceNow above.
+	translationSettings, err := translation.LoadSettings(os.Getenv)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	var translationHandler *handler.TranslateHandler
+	if translationSettings.Enabled() {
+		var provider translation.Provider
+		switch translationSettings.Provider {
+		case translation.ProviderDeepL:
+			provider = deepl.NewClient(translationSettings.DeepL, nil)
+		case translation.ProviderLLM:
+			provider = llm.NewClient(translationSettings.LLM, nil)
+		case translation.ProviderCompat:
+			provider = compat.NewClient(translationSettings.Compat, nil)
+		}
+		translationHandler = handler.NewTranslateHandler(provider, translationSettings.BulkCap)
+		log.Printf("translation provider configured (%s)", translationSettings.Provider)
 	}
 
 	healthHandler := &handler.HealthHandler{}
@@ -97,7 +122,7 @@ func main() {
 	meHandler := handler.MeHandler{Users: issues.NewDirectory(issueStore)}
 	glossaryHandler := handler.NewGlossaryHandler(glossary.New(gdbClient, cfg.DefaultNamespaceBaseIRI(), cfg.SchemaNamespace))
 
-	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler)
+	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler, translationHandler)
 
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -140,7 +165,7 @@ func main() {
 // healthcheck can't attach a header, and the route discloses nothing sensitive), every other route except
 // the session routes below requires a validly-signed, unexpired bearer JWT (STORY-002) verified against cfg.AuthJWTSecret.
 // Extracted from main() so it's testable without starting a real listener.
-func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler) chi.Router {
+func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler, translationHandler *handler.TranslateHandler) chi.Router {
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
@@ -155,7 +180,7 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 		r.Use(handler.CSRFGuard(cfg.AllowedOrigins))
 		r.Use(handler.UserIdentity(cfg.UserJWTSecret))
 		r.Get("/me", meHandler.Get)
-		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).Get)
+		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).WithTranslation(handler.TranslationPublic{Enabled: translationHandler != nil}).Get)
 		if cfg.DevLoginEnabled {
 			devLogin := handler.NewDevLoginHandler(cfg.UserJWTSecret, cfg.CookieSecure)
 			r.Post("/auth/dev-login", devLogin.Login)
@@ -199,6 +224,10 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 			r.Post("/issues/{id}/ticket", issuesHandler.CreateTicket)
 			r.Post("/issues/tickets/dry-run", issuesHandler.PlanTickets)
 			r.Post("/issues/tickets", issuesHandler.CreateTickets)
+			// Only registered when translation.Settings.Enabled() (main.go): absent, not 503, when off.
+			if translationHandler != nil {
+				r.Post("/translation/translate", translationHandler.Translate)
+			}
 		})
 	})
 

@@ -237,7 +237,7 @@
 	const existingTitle = (iri: string) => targetExisting.concepts.find((c) => c.iri === iri)?.prefLabels[0]?.text ?? localName(iri);
 
 	const byStatus = (status: PlanEntry['status']) => (plan?.entries ?? []).filter((e) => e.status === status);
-	const writes = $derived(plan ? selectImportWrites(plan, targetExisting, { entries: entryDecisions, sameAs: Object.fromEntries(Object.entries(sameAs).filter(([, v]) => v)) }, fileName) : null);
+	const writes = $derived(plan ? selectImportWrites(plan, targetExisting, { entries: entryDecisions, sameAs: Object.fromEntries(Object.entries(sameAs).filter(([, v]) => v)) }, fileName, importLanguage) : null);
 	const nothingToWrite = $derived(!writes || writes.schemes.length + writes.concepts.length + writes.collections.length === 0);
 	const count = (t: Tab) =>
 		!plan

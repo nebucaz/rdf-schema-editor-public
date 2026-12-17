@@ -4,6 +4,9 @@ import {
 	approvedRequestEntry,
 	canDecide,
 	canStartReview,
+	rejectedRequestEntry,
+	returnedRequestEntry,
+	scopeChangeRequestEntry,
 	validateOutcome,
 	validateRequestDraft,
 	type ChangeRequest,
@@ -87,5 +90,36 @@ describe('approvedRequestEntry (STORY-332)', () => {
 
 	it('names the proposed term when there is one', () => {
 		expect(approvedRequestEntry(request({ proposedTerm: 'Bank' }), 'x').summary).toBe('Approved change request "Add Bank": Bank');
+	});
+});
+
+describe('rejectedRequestEntry/returnedRequestEntry/scopeChangeRequestEntry (STORY-657)', () => {
+	it('turns a rejected request into a change log entry with its question', () => {
+		expect(rejectedRequestEntry(request({ proposedTerm: '' }), 'does not fit CQ-3')).toEqual({
+			kind: 'change',
+			summary: 'Rejected change request "Add Bank"',
+			rationale: 'does not fit CQ-3',
+			question: 'urn:q:3'
+		});
+	});
+
+	it('turns a returned request into a change log entry', () => {
+		expect(returnedRequestEntry(request(), 'needs a competency question').summary).toBe('Returned change request "Add Bank": Bank');
+	});
+
+	it('turns a scope-change request into a change log entry', () => {
+		expect(scopeChangeRequestEntry(request({ questionIri: '' }), 'widening the model on purpose')).toEqual({
+			kind: 'change',
+			summary: 'Marked as a scope change: change request "Add Bank": Bank',
+			rationale: 'widening the model on purpose',
+			question: undefined
+		});
+	});
+
+	it('every outcome entry names the proposed term when there is one, and omits it otherwise', () => {
+		for (const build of [rejectedRequestEntry, returnedRequestEntry, scopeChangeRequestEntry]) {
+			expect(build(request({ proposedTerm: '' }), 'x').summary.endsWith(': Bank')).toBe(false);
+			expect(build(request({ proposedTerm: 'Bank' }), 'x').summary.endsWith(': Bank')).toBe(true);
+		}
 	});
 });

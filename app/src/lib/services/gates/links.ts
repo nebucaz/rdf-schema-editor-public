@@ -8,6 +8,11 @@ import type { GateFinding } from './types';
 export function gateFindingLink(finding: GateFinding, schema: FetchedSchema): string | null {
 	const iri = finding.elementIri;
 	const conceptLink = appUrl(`/vocabulary?concept=${encodeURIComponent(iri)}`);
+	// Deep-links straight into the Translate action, pre-filled with the first missing language
+	// (auto-translate-voc STORY-674), instead of just opening the concept.
+	if (finding.gateId === 'incomplete-language-coverage' && finding.missingLanguages?.length) {
+		return `${conceptLink}&translateTo=${encodeURIComponent(finding.missingLanguages[0])}`;
+	}
 	if (finding.stage === 'vocabulary') return conceptLink;
 	if (finding.gateId === 'question-review-overdue' || finding.gateId === 'failing-question') return appUrl('/questions');
 	if (finding.stage === 'governance') return appUrl('/governance');

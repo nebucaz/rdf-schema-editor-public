@@ -4,8 +4,10 @@
 	 *  reports changes. Moves and top-concept changes stay in the outline. */
 	import TaxonomyGraph from './TaxonomyGraph.svelte';
 	import TaxonomyOutline from './TaxonomyOutline.svelte';
+	import VocabularyNamespaceSwitcher from './VocabularyNamespaceSwitcher.svelte';
 	import type { GateFinding } from '#lib/services/gates/types.js';
 	import { schemeDisplayName, type Concept, type ConceptScheme } from '#lib/services/skos-concept.js';
+	import type { FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import type { TaxonomyView } from '#lib/services/taxonomy-url-state.js';
 	import type { TaxonomyNode } from '#lib/services/taxonomy-tree.js';
 
@@ -14,6 +16,11 @@
 		schemes: ConceptScheme[];
 		classTree: TaxonomyNode[];
 		findings?: GateFinding[];
+		/** Every namespace marked `rse:vocabularyNamespace true` (STORY-662), for the switcher rendered
+		 *  in each view's own Scheme row instead of the page header. */
+		namespaces: FetchedNamespace[];
+		activeNamespace: string;
+		onSwitchNamespace: (baseIri: string) => void;
 		view: TaxonomyView;
 		/** `''` is the first scheme. */
 		scheme: string;
@@ -24,8 +31,22 @@
 		onTopChange: (iri: string, top: boolean) => Promise<void>;
 	}
 
-	let { concepts, schemes, classTree, findings = [], view, scheme, onViewChange, onSchemeChange, onOpenConcept, onMove, onTopChange }: Props =
-		$props();
+	let {
+		concepts,
+		schemes,
+		classTree,
+		findings = [],
+		namespaces,
+		activeNamespace,
+		onSwitchNamespace,
+		view,
+		scheme,
+		onViewChange,
+		onSchemeChange,
+		onOpenConcept,
+		onMove,
+		onTopChange
+	}: Props = $props();
 
 	const schemeIri = $derived(scheme || schemes[0]?.iri || '');
 	const VIEWS: { id: TaxonomyView; label: string }[] = [
@@ -44,19 +65,22 @@
 	</div>
 
 	{#if view === 'graph'}
-		<label class="scheme">
-			Scheme
-			<select value={schemeIri} onchange={(e) => onSchemeChange(e.currentTarget.value)}>
-				{#each schemes as s (s.iri)}
-					<option value={s.iri}>{schemeDisplayName(s)}</option>
-				{/each}
-			</select>
-		</label>
+		<div class="scheme-row">
+			<VocabularyNamespaceSwitcher {namespaces} active={activeNamespace} onSelect={onSwitchNamespace} />
+			<label class="scheme">
+				Scheme
+				<select value={schemeIri} onchange={(e) => onSchemeChange(e.currentTarget.value)}>
+					{#each schemes as s (s.iri)}
+						<option value={s.iri}>{schemeDisplayName(s)}</option>
+					{/each}
+				</select>
+			</label>
+		</div>
 		{#key schemeIri}
 			<TaxonomyGraph {concepts} {schemes} {schemeIri} onOpen={onOpenConcept} />
 		{/key}
 	{:else}
-		<TaxonomyOutline {concepts} {schemes} {classTree} {findings} {scheme} {onSchemeChange} {onMove} {onTopChange} />
+		<TaxonomyOutline {concepts} {schemes} {classTree} {findings} {namespaces} {activeNamespace} {onSwitchNamespace} {scheme} {onSchemeChange} {onMove} {onTopChange} />
 	{/if}
 </div>
 
@@ -84,6 +108,11 @@
 	.toggle button.active {
 		background: var(--color-accent);
 		color: #fff;
+	}
+	.scheme-row {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
 	}
 	.scheme {
 		display: flex;

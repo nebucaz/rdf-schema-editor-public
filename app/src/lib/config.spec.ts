@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	namespaceGraphs,
+	namespaceOfConceptIri,
 	namespaceOfVocabGraph,
 	DEFAULT_NAMESPACE_BASE_IRI,
 	SCHEMA_NAMESPACE,
@@ -70,6 +71,20 @@ describe('namespaceOfVocabGraph (move-concept STORY-650)', () => {
 	});
 });
 
+describe('namespaceOfConceptIri (ontology-pipeline STORY-664)', () => {
+	it('recovers the owning vocabulary namespace from a concept IRI minted under it', () => {
+		expect(namespaceOfConceptIri('http://example.org/core/vocab#Bank')).toBe('http://example.org/core');
+	});
+
+	it('returns null for an IRI with no fragment', () => {
+		expect(namespaceOfConceptIri('http://example.org/core/vocab')).toBeNull();
+	});
+
+	it('returns null for a fragment IRI whose prefix is not a /vocab graph', () => {
+		expect(namespaceOfConceptIri('http://example.org/core/schema#Bank')).toBeNull();
+	});
+});
+
 describe('loadRuntimeConfig (static-frontend STORY-011)', () => {
 	const respond = (body: unknown, ok = true) =>
 		(async () => ({ ok, status: ok ? 200 : 503, json: async () => body })) as unknown as typeof fetch;
@@ -79,7 +94,7 @@ describe('loadRuntimeConfig (static-frontend STORY-011)', () => {
 		const result = await loadRuntimeConfig(
 			respond({ defaultNamespaceBaseIri: 'http://example.org/ns/schema#', devLoginEnabled: true })
 		);
-		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false } });
+		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false });
 	});
 
 	it('reports a failed request as an error', async () => {
@@ -128,5 +143,26 @@ describe('issue tracker config (STORY-386)', () => {
 	it('exposes SERVICE_NOW as off in tests', async () => {
 		const { SERVICE_NOW } = await import('./config');
 		expect(SERVICE_NOW.enabled).toBe(false);
+	});
+});
+
+describe('translation config (STORY-669)', () => {
+	it('reads translation.enabled from /api/config and treats its absence as off', async () => {
+		const { loadRuntimeConfig } = await import('./config');
+		const reply = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+		const base = { defaultNamespaceBaseIri: 'http://x/ns', devLoginEnabled: false };
+		expect(await loadRuntimeConfig(reply({ ...base, translation: { enabled: true } }))).toMatchObject({
+			ok: true,
+			translationEnabled: true
+		});
+		expect(await loadRuntimeConfig(reply(base))).toMatchObject({ ok: true, translationEnabled: false });
+		expect(await loadRuntimeConfig(reply({ ...base, translation: { enabled: 'yes' } }))).toMatchObject({
+			translationEnabled: false
+		});
+	});
+
+	it('exposes TRANSLATION_ENABLED as off in tests', async () => {
+		const { TRANSLATION_ENABLED } = await import('./config');
+		expect(TRANSLATION_ENABLED).toBe(false);
 	});
 });

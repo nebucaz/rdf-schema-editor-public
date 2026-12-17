@@ -51,6 +51,9 @@ export interface ImportWrites {
 	collections: CollectionWrite[];
 	rejected: { iri: string; reason: string }[];
 	summary: { added: number; changed: number; merged: number; skipped: number };
+	/** The dialog-level "Import language" (auto-translate-voc STORY-680), if one was given: becomes the
+	 *  `primaryLanguage` of a scheme this import *creates* — never applied to an existing scheme. */
+	primaryLanguage?: string;
 }
 
 const labelKey = (l: LangText) => `${l.lang.toLowerCase()}\u0000${l.text.trim()}`;
@@ -100,8 +103,16 @@ function mergeConcept(existing: ConceptDraft, imp: ImportedConcept, takeLabels: 
 	};
 }
 
-export function selectImportWrites(plan: ImportPlan, existing: SkosVocabulary, decisions: ImportDecisions, source: string): ImportWrites {
+export function selectImportWrites(
+	plan: ImportPlan,
+	existing: SkosVocabulary,
+	decisions: ImportDecisions,
+	source: string,
+	primaryLanguage?: string
+): ImportWrites {
 	const writes: ImportWrites = { source, schemes: [], concepts: [], collections: [], rejected: [], summary: { added: 0, changed: 0, merged: 0, skipped: 0 } };
+	const lang = (primaryLanguage ?? '').trim().toLowerCase();
+	if (lang) writes.primaryLanguage = lang;
 	const existingConcepts = new Map(existing.concepts.map((c) => [c.iri, c]));
 	const working = new Map<string, { draft: ConceptDraft; write: ConceptWrite }>();
 	const decisionOf = (e: PlanEntry): EntryDecision | null => {

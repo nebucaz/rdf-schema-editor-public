@@ -46,6 +46,17 @@ ex:Beta a skos:Concept ; skos:prefLabel "Beta"@en .`;
 		expect(w.summary).toEqual({ added: 2, changed: 0, merged: 0, skipped: 0 });
 	});
 
+	it('carries the dialog-level primary language into the writes, lower-cased (auto-translate-voc STORY-680)', () => {
+		const w = selectImportWrites(planFor(file, empty), empty, {}, 'terms.ttl', 'DE');
+		expect(w.primaryLanguage).toBe('de');
+	});
+
+	it('leaves primaryLanguage unset when none is given', () => {
+		const w = selectImportWrites(planFor(file, empty), empty, {}, 'terms.ttl');
+		expect(w.primaryLanguage).toBeUndefined();
+		expect(selectImportWrites(planFor(file, empty), empty, {}, 'terms.ttl', '').primaryLanguage).toBeUndefined();
+	});
+
 	it('writes only what the user accepted: a skipped new entry is not written', () => {
 		const w = selectImportWrites(planFor(file, empty), empty, { entries: { [c('Beta')]: 'skip' } }, 'terms.ttl');
 		expect(w.concepts.map((x) => x.iri)).toEqual([c('Alpha')]);

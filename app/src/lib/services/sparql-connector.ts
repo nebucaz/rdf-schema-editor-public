@@ -13,8 +13,10 @@ import {
 	type RunOutcome
 } from './competency-question';
 import type { BackfillWrite } from './concept-backfill';
+import type { TranslatableField } from './translate-concept';
 import {
 	CONCEPT_STATUSES,
+	isValidLangTag,
 	schemeDisplayName,
 	validateConceptDraft,
 	validateSchemeLangTexts,
@@ -128,6 +130,7 @@ import {
 	SCHEME_DECISIONS_PREDICATE_IRI,
 	SCHEME_OUT_OF_SCOPE_PREDICATE_IRI,
 	SCHEME_STAKEHOLDERS_PREDICATE_IRI,
+	PRIMARY_LANGUAGE_PREDICATE_IRI,
 	conceptIri,
 	collectionIri,
 	conceptSchemeIri,
@@ -196,7 +199,12 @@ import {
 	kebabCase,
 	XSD_NAMESPACE,
 	type XsdDatatype,
-	CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI
+	CONCEPT_PROPERTY_SCHEME_PREDICATE_IRI,
+	TRANSLATION_PREDICATE_IRI,
+	TRANSLATION_FIELD_PREDICATE_IRI,
+	TRANSLATION_LANG_PREDICATE_IRI,
+	TRANSLATION_PROVIDER_PREDICATE_IRI,
+	TRANSLATION_AT_PREDICATE_IRI
 } from '#lib/utils/iri.js';
 import {
 	DEFAULT_NAMESPACE_BASE_IRI,
@@ -5605,17 +5613,18 @@ export class SparqlConnector {
 		return g;
 	}
 
-	/** Replaces the four settings in one request; empty ones are removed. Recorded, not enforced. */
+	/** Replaces steward/authority/maturity in one request; empty ones are removed. Never touches
+	 *  `owl:versionInfo` — Release (via `POST /changelog`) is the only writer of that (STORY-656). */
 	async updateNamespaceGovernance(baseIri: string, input: Governance): Promise<void> {
 		this.assertSafeSparqlIri(baseIri, 'namespace base IRI');
 		const problems = validateGovernance(input);
 		if (problems.length) throw new Error(problems[0]);
 		const { value: g, unitTriples } = await this.resolveAuthorityValue(baseIri, input);
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
+		// owl:versionInfo is never written here: Release is the one place that sets it (STORY-656).
 		const fields: [string, string][] = [
 			[NAMESPACE_STEWARD_PREDICATE_IRI, g.steward.trim()],
-			[NAMESPACE_MATURITY_PREDICATE_IRI, g.maturity],
-			[OWL_VERSION_INFO_IRI, g.version.trim()]
+			[NAMESPACE_MATURITY_PREDICATE_IRI, g.maturity]
 		];
 		const authorityPredicates = `<${baseIri}> <${NAMESPACE_AUTHORITY_PREDICATE_IRI}>`;
 		let authorityTriple = '';
@@ -6201,12 +6210,17 @@ export class SparqlConnector {
 	/** Writes the initial name as `skos:prefLabel` (one triple per language) instead of the legacy
 	 *  `rdfs:label` — `fetchConceptSchemes` still falls back to `rdfs:label` for schemes that predate
 	 *  this model. Description stays `rdfs:comment`, one triple per language. */
-	async insertConceptScheme(coreBaseIri: string, scheme: { name: LangText[]; description: LangText[] }): Promise<string> {
+	async insertConceptScheme(
+		coreBaseIri: string,
+		scheme: { name: LangText[]; description: LangText[]; primaryLanguage?: string }
+	): Promise<string> {
 		const vocab = this.vocabGraph(coreBaseIri);
 		const errors = validateSchemeLangTexts(scheme.name, scheme.description);
 		if (errors.length) throw new Error(errors[0]);
 		const primary = scheme.name.find((v) => v.text.trim())?.text.trim();
 		if (!primary) throw new Error('Scheme name must not be empty');
+		const primaryLanguage = (scheme.primaryLanguage ?? '').trim().toLowerCase();
+		if (primaryLanguage && !isValidLangTag(primaryLanguage)) throw new Error(`Invalid language tag "${primaryLanguage}"`);
 		const iri = conceptSchemeIri(primary, coreBaseIri);
 		this.assertSafeSparqlIri(iri, 'concept scheme IRI');
 		if (await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${iri}> ?p ?o }`)) {
@@ -6214,8 +6228,9 @@ export class SparqlConnector {
 		}
 		const names = scheme.name.filter((v) => v.text.trim()).map((v) => `<${iri}> <${SKOS.prefLabel}> ${this.langLiteral(v)} .`);
 		const descriptions = scheme.description.filter((v) => v.text.trim()).map((v) => `<${iri}> rdfs:comment ${this.langLiteral(v)} .`);
+		const lang = primaryLanguage ? `<${iri}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> "${this.escapeString(primaryLanguage)}" .` : '';
 		await this.executeUpdate(
-			`${PREFIXES} INSERT DATA { ${inGraph(`<${iri}> a <${SKOS.ConceptScheme}> . ${names.join(' ')} ${descriptions.join(' ')}`, vocab)} }`
+			`${PREFIXES} INSERT DATA { ${inGraph(`<${iri}> a <${SKOS.ConceptScheme}> . ${names.join(' ')} ${descriptions.join(' ')} ${lang}`, vocab)} }`
 		);
 		return iri;
 	}
@@ -6294,6 +6309,7 @@ export class SparqlConnector {
 				case SCHEME_DECISIONS_PREDICATE_IRI: s.scope.decisionsSupported = value; break;
 				case SCHEME_OUT_OF_SCOPE_PREDICATE_IRI: s.scope.outOfScope = value; break;
 				case SCHEME_STAKEHOLDERS_PREDICATE_IRI: s.scope.stakeholders = value; break;
+				case PRIMARY_LANGUAGE_PREDICATE_IRI: s.primaryLanguage = value; break;
 				case DCT.title: s.metadata!.title = value; break;
 				case DCT.creator: s.metadata!.creator = value; break;
 				case DCT.publisher: s.metadata!.publisher = value; break;
@@ -6370,6 +6386,21 @@ export class SparqlConnector {
 		const filled = fields.filter(([, v]) => v.trim()).map(([p, v]) => `<${schemeIri}> <${p}> "${this.escapeString(v.trim())}" .`);
 		const insert = filled.length ? 'INSERT DATA { ' + inGraph(filled.join(' '), vocab) + ' }' : '';
 		await this.executeUpdate(`${PREFIXES} ${deletes.replace(/ ;$/, filled.length ? ' ;' : '')} ${insert}`);
+	}
+
+	/** Replaces the scheme's `primaryLanguage` (auto-translate-voc STORY-680) — the deliberate "master"
+	 *  language Translate prefers over its implicit rule. An empty tag clears it. */
+	async updateConceptSchemePrimaryLanguage(coreBaseIri: string, schemeIri: string, lang: string): Promise<void> {
+		const vocab = this.vocabGraph(coreBaseIri);
+		this.assertSafeSparqlIri(schemeIri, 'concept scheme IRI');
+		const tag = lang.trim().toLowerCase();
+		if (!isValidLangTag(tag)) throw new Error(`Invalid language tag "${tag}"`);
+		if (!(await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${schemeIri}> a <${SKOS.ConceptScheme}> }`))) {
+			throw new Error(`Concept scheme ${schemeIri} not found`);
+		}
+		const del = 'DELETE WHERE { ' + inGraph(`<${schemeIri}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> ?old .`, vocab) + ' }';
+		const insert = tag ? ' ; INSERT DATA { ' + inGraph(`<${schemeIri}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> "${this.escapeString(tag)}" .`, vocab) + ' }' : '';
+		await this.executeUpdate(`${PREFIXES} ${del}${insert}`);
 	}
 
 	private langLiteral(value: LangText): string {
@@ -6483,8 +6514,15 @@ export class SparqlConnector {
 		return iri;
 	}
 
-	/** Replaces the concept's fields in one request; the IRI, `dct:created` and `rse:deprecatedOn` stay. */
-	async updateConcept(coreBaseIri: string, iri: string, input: ConceptDraft): Promise<void> {
+	/** Replaces the concept's fields in one request; the IRI, `dct:created` and `rse:deprecatedOn` stay.
+	 *  `markTranslated` (STORY-671) records the given field/lang as machine-translated in the same update,
+	 *  so the Translate action's "accept" writes the value and its provenance mark atomically. */
+	async updateConcept(
+		coreBaseIri: string,
+		iri: string,
+		input: ConceptDraft,
+		options?: { markTranslated?: { field: string; lang: string; provider: string; at: string } }
+	): Promise<void> {
 		const vocab = this.vocabGraph(coreBaseIri);
 		const { draft, unitTriples } = await this.resolveAuthority(coreBaseIri, input);
 		const newUnit = unitTriples ? `INSERT DATA { ${inGraph(unitTriples, vocab)} } ;\n` : '';
@@ -6492,12 +6530,15 @@ export class SparqlConnector {
 		if (!(await this.askQuery(`${PREFIXES} ASK ${fromClause(vocab)} { <${iri}> a <${SKOS.Concept}> }`))) {
 			throw new Error(`Concept ${iri} not found`);
 		}
-		await this.executeUpdate(`${PREFIXES} ${replace} ;\n${this.touchSchemeOfConcept(vocab, iri)}`);
+		const mark = options?.markTranslated;
+		const markOp = mark ? ` ;\n${this.markConceptTranslatedOps(vocab, iri, mark.field, mark.lang, mark.provider, mark.at)}` : '';
+		await this.executeUpdate(`${PREFIXES} ${replace}${markOp} ;\n${this.touchSchemeOfConcept(vocab, iri)}`);
 	}
 
 	/** The two operations that replace a concept's fields with `draft`, keeping what the form does not edit:
-	 *  `dct:created`, the deprecation date, `skos:related`, the mappings and, unless the concept becomes a top
-	 *  concept (which has none), `skos:broader`. */
+	 *  `dct:created`, the deprecation date, `skos:related`, the mappings, translation provenance marks
+	 *  (cleared only by an explicit `clearConceptTranslationMark` call, never by an ordinary save) and,
+	 *  unless the concept becomes a top concept (which has none), `skos:broader`. */
 	private conceptReplaceOps(vocab: string, iri: string, draft: ConceptDraft): string {
 		const triples = this.conceptTriples(iri, draft);
 		const kept = [
@@ -6505,12 +6546,95 @@ export class SparqlConnector {
 			CONCEPT_DEPRECATED_ON_PREDICATE_IRI,
 			SKOS.related,
 			...MAPPING_KINDS.map((k) => SKOS[k]),
+			TRANSLATION_PREDICATE_IRI,
 			...(draft.topConcept ? [] : [SKOS.broader])
 		];
 		const keptList = kept.map((p) => `<${p}>`).join(', ');
 		return `${this.dropHasTopConceptOp(vocab, iri)} ;
 			DELETE { ${inGraph(`<${iri}> ?p ?o .`, vocab)} } WHERE { ${inGraph(`<${iri}> ?p ?o . FILTER(?p NOT IN (${keptList}))`, vocab)} } ;
 			INSERT DATA { ${inGraph(triples, vocab)} }`;
+	}
+
+	/** `DELETE WHERE` for the translation provenance blank node (if any) of this `(field, lang)` pair —
+	 *  matches on the blank node's own field/lang triples, then deletes every triple of that blank node
+	 *  plus its link from the concept, in one pattern (ADR: auto-translate-voc). */
+	private clearConceptTranslationMarkOp(vocab: string, conceptIri: string, field: string, lang: string): string {
+		const pattern = `<${conceptIri}> <${TRANSLATION_PREDICATE_IRI}> ?bn . ?bn <${TRANSLATION_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" . ?bn <${TRANSLATION_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" . ?bn ?p ?o .`;
+		return `DELETE WHERE { ${inGraph(pattern, vocab)} }`;
+	}
+
+	/** Removes the translation provenance mark (if any) for `(field, lang)` on `conceptIri` — called
+	 *  whenever a human edits that value again through the ordinary `ConceptForm` save path, so a saved
+	 *  value is either "machine-translated, unreviewed-since" or carries no provenance node at all. */
+	async clearConceptTranslationMark(coreBaseIri: string, conceptIri: string, field: string, lang: string): Promise<void> {
+		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
+		const vocab = this.vocabGraph(coreBaseIri);
+		await this.executeUpdate(`${PREFIXES} ${this.clearConceptTranslationMarkOp(vocab, conceptIri, field, lang)}`);
+	}
+
+	/** The two operations (clear any existing mark for the pair, then insert the new one) that record
+	 *  `(field, lang)` on `conceptIri` as machine-translated — the op-builder behind both the standalone
+	 *  `markConceptTranslated` and `updateConcept`'s `markTranslated` option, so a translated field and its
+	 *  provenance mark can be written in one atomic update. */
+	private markConceptTranslatedOps(vocab: string, conceptIri: string, field: string, lang: string, provider: string, at: string): string {
+		const clear = this.clearConceptTranslationMarkOp(vocab, conceptIri, field, lang);
+		const mark = `<${conceptIri}> <${TRANSLATION_PREDICATE_IRI}> [
+			<${TRANSLATION_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" ;
+			<${TRANSLATION_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" ;
+			<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "${this.escapeString(provider)}" ;
+			<${TRANSLATION_AT_PREDICATE_IRI}> "${this.escapeString(at)}"^^xsd:dateTime
+		] .`;
+		return `${clear} ;\nINSERT DATA { ${inGraph(mark, vocab)} }`;
+	}
+
+	/** Records `(field, lang)` on `conceptIri` as machine-translated by `provider` at `at` (ISO `xsd:dateTime`):
+	 *  clears any existing mark for that same pair first, so re-translating never leaves two blank nodes. */
+	async markConceptTranslated(
+		coreBaseIri: string,
+		conceptIri: string,
+		field: string,
+		lang: string,
+		provider: string,
+		at: string
+	): Promise<void> {
+		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
+		const vocab = this.vocabGraph(coreBaseIri);
+		await this.executeUpdate(`${PREFIXES} ${this.markConceptTranslatedOps(vocab, conceptIri, field, lang, provider, at)}`);
+	}
+
+	/** Writes every accepted row of a bulk "Translate scheme" run (auto-translate-voc STORY-673) in one
+	 *  update: each entry's field value is replaced for its language and marked as machine-translated by
+	 *  `provider` at `at`, mirroring `updateConcept`'s `markTranslated` option but without reloading or
+	 *  replacing each concept's full draft first, so any number of concepts can be saved together. A
+	 *  concept touched by more than one entry gets its scheme's `dct:modified` stamped only once. */
+	async bulkTranslateConcepts(
+		coreBaseIri: string,
+		entries: { conceptIri: string; field: TranslatableField; lang: string; text: string }[],
+		provider: string,
+		at: string
+	): Promise<void> {
+		if (entries.length === 0) return;
+		const vocab = this.vocabGraph(coreBaseIri);
+		const touchedSchemes = new Set<string>();
+		const ops: string[] = [];
+		for (const e of entries) {
+			this.assertSafeSparqlIri(e.conceptIri, 'concept IRI');
+			const predicate = e.field === 'prefLabel' ? SKOS.prefLabel : SKOS.definition;
+			const lang = e.lang.trim();
+			const langFilter = lang
+				? `FILTER(LCASE(STR(LANG(?old))) = "${this.escapeString(lang.toLowerCase())}")`
+				: `FILTER(LANG(?old) = "")`;
+			const delPattern = `<${e.conceptIri}> <${predicate}> ?old . ${langFilter}`;
+			ops.push(`DELETE WHERE { ${inGraph(delPattern, vocab)} }`);
+			const literal = this.langLiteral({ text: e.text, lang });
+			ops.push(`INSERT DATA { ${inGraph(`<${e.conceptIri}> <${predicate}> ${literal} .`, vocab)} }`);
+			ops.push(this.markConceptTranslatedOps(vocab, e.conceptIri, e.field, lang, provider, at));
+			if (!touchedSchemes.has(e.conceptIri)) {
+				touchedSchemes.add(e.conceptIri);
+				ops.push(this.touchSchemeOfConcept(vocab, e.conceptIri));
+			}
+		}
+		await this.executeUpdate(`${PREFIXES} ${ops.join(' ;\n')}`);
 	}
 
 	/** The `WHERE` patterns that pick concepts by scheme, status and search text, shared by the page and the count
@@ -6552,7 +6676,7 @@ export class SparqlConnector {
 		const filters = this.conceptFilterPatterns(options);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?c ?p ?o ?lang ${fromClause(...vocabs)} WHERE {
+			SELECT ?c ?p ?o ?lang ?markField ?markLang ?markProvider ?markAt ${fromClause(...vocabs)} WHERE {
 				{ SELECT ?c (MIN(LCASE(STR(?l))) AS ?sortKey) WHERE {
 					?c a <${SKOS.Concept}> . ${filters}
 					OPTIONAL { ?c <${SKOS.prefLabel}> ?l }
@@ -6560,6 +6684,13 @@ export class SparqlConnector {
 				?c ?p ?o .
 				FILTER(?p != rdf:type)
 				BIND(LANG(?o) AS ?lang)
+				OPTIONAL {
+					?c <${TRANSLATION_PREDICATE_IRI}> ?o .
+					?o <${TRANSLATION_FIELD_PREDICATE_IRI}> ?markField ;
+						<${TRANSLATION_LANG_PREDICATE_IRI}> ?markLang ;
+						<${TRANSLATION_PROVIDER_PREDICATE_IRI}> ?markProvider ;
+						<${TRANSLATION_AT_PREDICATE_IRI}> ?markAt .
+				}
 			}
 		`);
 		const byIri = new Map<string, Concept>();
@@ -6571,13 +6702,23 @@ export class SparqlConnector {
 					prefLabels: [], altLabels: [], hiddenLabels: [],
 					definitions: [], scopeNotes: [], notation: [], example: [], editorialNote: [], disambiguation: '', schemeIri: '', topConcept: false,
 					status: 'proposed', source: '', authority: '', replacedBy: '', deprecationReason: '',
-					created: '', modified: '', deprecatedOn: '', broader: [], related: [], mappings: []
+					created: '', modified: '', deprecatedOn: '', broader: [], related: [], mappings: [], translationMarks: []
 				};
 				byIri.set(c.iri, c);
 			}
 			const value = b.o.value;
 			const lang = b.lang?.value ?? '';
 			switch (b.p.value) {
+				case TRANSLATION_PREDICATE_IRI:
+					if (b.markField && b.markLang && b.markProvider && b.markAt) {
+						(c.translationMarks ??= []).push({
+							field: b.markField.value,
+							lang: b.markLang.value,
+							provider: b.markProvider.value,
+							at: b.markAt.value
+						});
+					}
+					break;
 				case SKOS.prefLabel: c.prefLabels.push({ text: value, lang }); break;
 				case SKOS.altLabel: c.altLabels.push({ text: value, lang }); break;
 				case SKOS.hiddenLabel: c.hiddenLabels.push({ text: value, lang }); break;
@@ -7040,7 +7181,14 @@ export class SparqlConnector {
 				...s.description.filter((v) => v.text.trim()).map((v) => `<${w.iri}> <${COMMENT}> ${this.langLiteral(v)} .`),
 				...fields.filter(([, v]) => v).map(([p, v]) => `<${w.iri}> <${p}> ${v} .`)
 			];
-			if (w.mode === 'insert') filled.unshift(`<${w.iri}> a <${SKOS.ConceptScheme}> .`);
+			if (w.mode === 'insert') {
+				filled.unshift(`<${w.iri}> a <${SKOS.ConceptScheme}> .`);
+				// A brand-new scheme only: never second-guess an existing scheme's already-chosen primary language.
+				const primaryLanguage = (writes.primaryLanguage ?? '').trim().toLowerCase();
+				if (primaryLanguage && isValidLangTag(primaryLanguage)) {
+					filled.push(`<${w.iri}> <${PRIMARY_LANGUAGE_PREDICATE_IRI}> "${this.escapeString(primaryLanguage)}" .`);
+				}
+			}
 			if (filled.length) ops.push('INSERT DATA { ' + inGraph(filled.join(' '), vocab) + ' }');
 			touched.add(w.iri);
 		}

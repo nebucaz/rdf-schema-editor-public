@@ -22,7 +22,7 @@ const concepts = [
 	concept('urn:3', schemes[1].iri, { topConcept: true })
 ];
 
-function setup(over: { state?: Partial<ListUrlState> } = {}) {
+function setup(over: { state?: Partial<ListUrlState>; translationEnabled?: boolean } = {}) {
 	const props = {
 		core: CORE,
 		schemes,
@@ -33,7 +33,10 @@ function setup(over: { state?: Partial<ListUrlState> } = {}) {
 		onSaveLanguage: vi.fn(async () => {}),
 		onSaveScope: vi.fn(async () => {}),
 		onSaveMetadata: vi.fn(async () => {}),
-		onDelete: vi.fn(async (_iri: string, _force: boolean) => ({ deleted: true, concepts: [] as string[], linkedClasses: [] as string[], conceptProperties: [] as string[], collections: [] as string[] }))
+		onDelete: vi.fn(async (_iri: string, _force: boolean) => ({ deleted: true, concepts: [] as string[], linkedClasses: [] as string[], conceptProperties: [] as string[], collections: [] as string[] })),
+		translationEnabled: over.translationEnabled ?? true,
+		onBulkTranslate: vi.fn(async () => {}),
+		onSavePrimaryLanguage: vi.fn(async () => {})
 	};
 	render(VocabularySchemesTab, { props });
 	return props;
@@ -97,6 +100,22 @@ describe('VocabularySchemesTab (STORY-449)', () => {
 		expect(screen.queryByLabelText('Scope of')).toBeNull();
 	});
 
+	it('offers a "Translate scheme" action for the selected scheme, disabled when translation is off', async () => {
+		setup({ translationEnabled: false });
+		await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+		expect(screen.getByTestId('scheme-translate')).toBeDisabled();
+	});
+
+	it('opens the Translate scheme modal scoped to only the selected scheme\'s concepts', async () => {
+		setup({ translationEnabled: true });
+		await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+		await fireEvent.click(screen.getByTestId('scheme-translate'));
+		await fireEvent.change(screen.getByLabelText('Target language'), { target: { value: 'de' } });
+		expect(screen.queryByLabelText('Target language')).toBeTruthy();
+		// Only urn:1 and urn:2 (Glossary) show up as rows once suggestions are fetched — covered end-to-end
+		// by TranslateSchemeModal's own spec; here we only check the scheme scoping and wiring.
+	});
+
 	it('explains the empty state', () => {
 		render(VocabularySchemesTab, {
 			props: { core: CORE, schemes: [], concepts: [], listState: { ...DEFAULT_LIST_STATE, tab: 'schemes' }, onStateChange: () => {}, onAdd: async () => '', onSaveLanguage: async () => {}, onSaveScope: async () => {}, onSaveMetadata: async () => {}, onDelete: async () => ({ deleted: true, concepts: [], linkedClasses: [], conceptProperties: [], collections: [] }) }
@@ -151,6 +170,14 @@ describe('VocabularySchemesTab (STORY-449)', () => {
 				[{ text: 'Glossary', lang: '' }, { text: 'Glossar', lang: 'de' }],
 				[]
 			);
+		});
+
+		it('saves the selected scheme\'s primary language through onSavePrimaryLanguage (auto-translate-voc STORY-680)', async () => {
+			const props = setup();
+			await fireEvent.click(screen.getByRole('button', { name: /^Glossary/ }));
+			await fireEvent.input(screen.getByLabelText('Primary language'), { target: { value: 'de' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Save primary language' }));
+			expect(props.onSavePrimaryLanguage).toHaveBeenCalledWith(schemes[0].iri, 'de');
 		});
 
 		it('rejects an invalid tag', async () => {

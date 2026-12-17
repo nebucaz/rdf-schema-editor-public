@@ -59,7 +59,7 @@ The sync never writes SKOS concepts (`skos:Concept`, `skos:inScheme`) or anythin
 | Route | Service JWT | Signed-in user | Notes |
 |-------|:-----------:|:--------------:|-------|
 | `GET /health` | – | – | liveness |
-| `GET /config` | – | – | `{defaultNamespaceBaseIri, devLoginEnabled, issueTracker: {name, enabled}}` |
+| `GET /config` | – | – | `{defaultNamespaceBaseIri, devLoginEnabled, issueTracker: {name, enabled}, translation: {enabled}}` |
 | `GET /me` | – | – | `{user}` or `{user: null}`; also remembers a verified user for the assignee list |
 | `POST /auth/dev-login`, `POST /auth/logout` | – | – | only when `DEV_LOGIN_ENABLED=true` |
 | `POST /sparql`, `POST /sparql/update` | ✔ | ✔ | GraphDB passthrough |
@@ -74,6 +74,7 @@ The sync never writes SKOS concepts (`skos:Concept`, `skos:inScheme`) or anythin
 | `POST /annotations`, `DELETE /annotations` | ✔ | ✔ | server-side stamping |
 | `GET /sources/{source}/discover`, `GET …/raw/{kind}`, `POST …/sync` | ✔ | – | sync worker and `importctl` have no user |
 | `GET /glossary/schemes`, `GET /glossary/concepts`, `GET /glossary/concepts/{id}` | ✔ | – | read-only glossary for other tools (catalog, BI, RAG); JSON or Turtle; a cookie alone is refused |
+| `POST /translation/translate` | ✔ | ✔ | batched machine translation (`{sourceLang, targetLang, items}` -> `{items}`); `404` unless `TRANSLATION_PROVIDER` is set; more than `TRANSLATION_BULK_CAP` items is `400` |
 
 "Signed-in user" = a verified `Oglala` cookie (`handler.RequireUser`, otherwise JSON 401 `"Sign in required"`).
 
@@ -150,6 +151,11 @@ The SPARQL guards, query-model validation, short-link ids and annotation SPARQL 
 | `SERVICENOW_ON_FINDING_GONE`, `SERVICENOW_CLOSE_CODE` | `comment`, built-in | what a vanished finding does to its ticket (`comment` or `resolve`) and the close code sent when resolving |
 | `SERVICENOW_BULK_CAP`, `SERVICENOW_APP_URL` | `25`, empty | most tickets per bulk run; public app URL for the link back in the ticket |
 | `SERVICENOW_CONFIG_FILE` | empty | JSON file: `stateMap`, `closeCode`, `routing` (see `.env.example`) |
+| `TRANSLATION_PROVIDER` | empty | the only switch of the Translate feature: `deepl`, `llm` or `compat`; empty = no translate route, no client, the UI's Translate action stays grayed out; set but incomplete (missing the matching API key) or any other value = startup refused |
+| `TRANSLATION_BULK_CAP` | `200` | most items one `POST /translation/translate` call may carry |
+| `TRANSLATION_DEEPL_API_KEY`, `TRANSLATION_DEEPL_BASE_URL` | – (required when `deepl`), DeepL's free-tier endpoint | DeepL provider credentials; point the base URL at `https://api.deepl.com` for a paid plan |
+| `TRANSLATION_LLM_API_KEY`, `TRANSLATION_LLM_MODEL` | – (required when `llm`), `claude-haiku-5-5` | Claude/Anthropic Messages API provider credentials and model |
+| `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` | – (all required, no default) | generic OpenAI-Chat-Completions-compatible provider credentials, endpoint and model id — works with OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server; no vendor is privileged with a default |
 | `APP_ENV` | empty | `production` forbids the dev login |
 | `ALLOWED_ORIGINS` | empty | extra origins the CSRF guard accepts (comma-separated) |
 
@@ -188,6 +194,23 @@ pauses worker and automatic pushes only). Ownership: this app owns the finding, 
 by the sync are stamped with the actor `servicenow`. `GET /config` adds `serviceNow: {enabled, name, bulkCap, syncEnabled}`.
 `go run ./cmd/cli servicenow sync [--apply]` runs one pass. Instance values (states, close code, mandatory fields) are
 unverified until `spec/service-now-ticket/RUNBOOK.md` has been run against a real instance.
+
+### Enabling Translation (`internal/translation`, `spec/auto-translate-voc/plan.md`)
+
+Off unless `TRANSLATION_PROVIDER` is set. Three concrete providers, chosen by that variable: `deepl` (dedicated
+machine-translation API, needs `TRANSLATION_DEEPL_API_KEY`), `llm` (the Claude/Anthropic Messages API, needs
+`TRANSLATION_LLM_API_KEY`), and `compat` — a generic provider for any service speaking the OpenAI Chat
+Completions wire format (`TRANSLATION_COMPAT_API_KEY`/`_BASE_URL`/`_MODEL`, all required with no default):
+OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others —
+no vendor name is baked into the provider or its env vars. The browser never calls a provider or sees a key — `GET /config` reports only
+`translation: {enabled}`, and the frontend grays the Translate action out when it reads `false`. `POST
+/translation/translate` takes one batch (`{sourceLang, targetLang, items: [{id, text}]}`) bounded by
+`TRANSLATION_BULK_CAP`, used by both the single-concept and the bulk "Translate scheme" UI; it needs the service
+JWT and a signed-in user like `/sparql` and `/annotations`. Every accepted suggestion is written with
+provenance (`rse:translation`: field, language, provider, timestamp) that is removed the moment a human edits
+the value again, so a saved value is either "machine-translated, unreviewed-since" or carries no provenance at
+all. See `spec/auto-translate-voc/plan.md` for the full design and `spec/auto-translate-voc/RUNBOOK.md` for the
+human check against the real DeepL/Claude APIs.
 
 ### Validation issues (`/issues*`)
 

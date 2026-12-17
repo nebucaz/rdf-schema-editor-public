@@ -58,9 +58,14 @@
 		 *  that already exists in the graph can be placed on the canvas instead of creating a
 		 *  duplicate. Omit (or leave empty) to disable the lookup. */
 		existingOptions?: NameableEntity[];
-		/** The core vocabulary's concepts (ontology-pipeline STORY-325). When there are any, the form lets the
-		 *  class be linked to the concept that defines it, and suggests matching concepts while naming it. */
+		/** The core vocabulary's concepts (ontology-pipeline STORY-325), for linking the class to the concept
+		 *  that defines it and suggesting matches while naming it. */
 		concepts?: Concept[];
+		/** A namespace is marked as the vocabulary namespace (`hasVocabularyNamespace`). The picker shows
+		 *  whenever this is true, even with zero `concepts` yet, so a class already linked, or one the
+		 *  "has neither a vocabulary concept nor a description" gate finding is about, always has the
+		 *  widget to act on it — not just once the vocabulary happens to hold at least one concept. */
+		vocabularyExists?: boolean;
 		/** IRI of the concept the class is already linked to, or empty. */
 		initialConceptIri?: string;
 		/** Gate findings about this class (STORY-327), shown read-only; they never block saving. */
@@ -110,6 +115,7 @@
 		initialNamespaceBaseIri = '',
 		existingOptions = [],
 		concepts = [],
+		vocabularyExists = false,
 		initialConceptIri = '',
 		gateFindings = [],
 		disjointWith = [],
@@ -377,12 +383,13 @@
 			disabled={fieldsLocked}
 		></textarea>
 	</label>
-	{#if concepts.length > 0 || initialConceptIri}
+	{#if vocabularyExists || concepts.length > 0 || initialConceptIri}
 		<ConceptPicker
 			{concepts}
 			value={definedByConcept}
 			suggestFor={mode === 'create' ? name : ''}
 			onChange={(iri) => (definedByConcept = iri)}
+			namespaces={namespaceOptions}
 		/>
 	{/if}
 	{#if gateFindings.length > 0}

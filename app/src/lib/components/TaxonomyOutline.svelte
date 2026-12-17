@@ -2,8 +2,10 @@
 	/** The `skos:broader` outline of one scheme next to a read-only `rdfs:subClassOf` tree (ontology-pipeline
 	 *  STORY-328). Dropping a concept on another asks the is-a question, a review prompt and not a rule, and only
 	 *  then reports the single change; the page writes it. Cycles and top-concept moves are refused up front. */
+	import VocabularyNamespaceSwitcher from '#lib/components/VocabularyNamespaceSwitcher.svelte';
 	import type { GateFinding } from '#lib/services/gates/types.js';
 	import { conceptTitle, schemeDisplayName, type Concept, type ConceptScheme } from '#lib/services/skos-concept.js';
+	import type { FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import {
 		buildTaxonomy,
 		validateReparent,
@@ -18,6 +20,11 @@
 		classTree: TaxonomyNode[];
 		/** Taxonomy gate findings; each shows under the concept or class it is about. */
 		findings?: GateFinding[];
+		/** Every namespace marked `rse:vocabularyNamespace true` (STORY-662), for the switcher rendered
+		 *  here, in the Scheme row, instead of the page header. */
+		namespaces: FetchedNamespace[];
+		activeNamespace: string;
+		onSwitchNamespace: (baseIri: string) => void;
 		/** `toIri` is null when the concept is detached from `fromIri` and left without a broader concept. */
 		onMove: (childIri: string, fromIri: string | null, toIri: string | null) => Promise<void>;
 		onTopChange: (iri: string, top: boolean) => Promise<void>;
@@ -26,7 +33,7 @@
 		onSchemeChange?: (iri: string) => void;
 	}
 
-	let { concepts, schemes, classTree, findings = [], onMove, onTopChange, scheme, onSchemeChange }: Props = $props();
+	let { concepts, schemes, classTree, findings = [], namespaces, activeNamespace, onSwitchNamespace, onMove, onTopChange, scheme, onSchemeChange }: Props = $props();
 
 	const about = (iri: string) => findings.filter((f) => f.elementIri === iri);
 
@@ -169,18 +176,21 @@
 <div class="outline">
 	<section aria-label="Concept taxonomy">
 		<h2>Concepts (skos:broader)</h2>
-		<label class="scheme">
-			Scheme
-			<select value={schemeIri} onchange={(e) => {
-				chosenScheme = e.currentTarget.value;
-				onSchemeChange?.(e.currentTarget.value);
-			}}>
-				{#each schemes as s (s.iri)}
-					<option value={s.iri}>{schemeDisplayName(s)}</option>
-				{/each}
-				<option value="">(no scheme)</option>
-			</select>
-		</label>
+		<div class="scheme-row">
+			<VocabularyNamespaceSwitcher {namespaces} active={activeNamespace} onSelect={onSwitchNamespace} />
+			<label class="scheme">
+				Scheme
+				<select value={schemeIri} onchange={(e) => {
+					chosenScheme = e.currentTarget.value;
+					onSchemeChange?.(e.currentTarget.value);
+				}}>
+					{#each schemes as s (s.iri)}
+						<option value={s.iri}>{schemeDisplayName(s)}</option>
+					{/each}
+					<option value="">(no scheme)</option>
+				</select>
+			</label>
+		</div>
 
 		{#if message}
 			<p class="error" role="alert">{message}</p>
@@ -249,13 +259,19 @@
 		margin: 0 0 0.5rem;
 	}
 
+	.scheme-row {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		margin-bottom: 0.75rem;
+	}
+
 	.scheme {
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
 		font-size: 0.8rem;
 		color: var(--color-text-muted);
-		margin-bottom: 0.75rem;
 		max-width: 20rem;
 	}
 

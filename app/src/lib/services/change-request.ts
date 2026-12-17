@@ -80,14 +80,32 @@ export function validateOutcome(r: Pick<ChangeRequest, 'status' | 'questionIri'>
 	return null;
 }
 
-/** The change log entry an approved request leaves behind; the backend adds who and when. */
-export function approvedRequestEntry(r: ChangeRequest, rationale: string): ChangeLogEntryInput {
+/** The change log entry any decision on a request leaves behind, worded by its outcome; the backend
+ *  adds who and when. */
+function outcomeEntry(verb: string, r: ChangeRequest, rationale: string): ChangeLogEntryInput {
 	const term = r.proposedTerm.trim();
 	return {
 		kind: 'change',
-		summary: `Approved change request "${r.title}"${term ? `: ${term}` : ''}`,
+		summary: `${verb}${term ? `: ${term}` : ''}`,
 		rationale,
-		question: r.questionIri || undefined,
-		changeKind: r.changeKind
+		question: r.questionIri || undefined
 	};
+}
+
+/** The change log entry an approved request leaves behind; the backend adds who and when. */
+export function approvedRequestEntry(r: ChangeRequest, rationale: string): ChangeLogEntryInput {
+	return { ...outcomeEntry(`Approved change request "${r.title}"`, r, rationale), changeKind: r.changeKind };
+}
+
+/** Every other decision outcome also leaves a trace (STORY-657) — not just approvals. */
+export function rejectedRequestEntry(r: ChangeRequest, rationale: string): ChangeLogEntryInput {
+	return outcomeEntry(`Rejected change request "${r.title}"`, r, rationale);
+}
+
+export function returnedRequestEntry(r: ChangeRequest, rationale: string): ChangeLogEntryInput {
+	return outcomeEntry(`Returned change request "${r.title}"`, r, rationale);
+}
+
+export function scopeChangeRequestEntry(r: ChangeRequest, rationale: string): ChangeLogEntryInput {
+	return outcomeEntry(`Marked as a scope change: change request "${r.title}"`, r, rationale);
 }

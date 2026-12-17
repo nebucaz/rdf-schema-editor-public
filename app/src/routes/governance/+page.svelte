@@ -12,9 +12,17 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import ReleaseDialog from '#lib/components/ReleaseDialog.svelte';
 	import { fetchChangeLog, postChangeLogEntry } from '#lib/services/changelog-client.js';
-	import type { ChangeLogFilter, ChangeLogItem } from '#lib/services/change-log.js';
+	import type { ChangeLogEntryInput, ChangeLogFilter, ChangeLogItem } from '#lib/services/change-log.js';
 	import { recordChange } from '#lib/services/change-log-actions.js';
-	import { approvedRequestEntry, type ChangeRequest, type ChangeRequestDraft, type RequestOutcome } from '#lib/services/change-request.js';
+	import {
+		approvedRequestEntry,
+		rejectedRequestEntry,
+		returnedRequestEntry,
+		scopeChangeRequestEntry,
+		type ChangeRequest,
+		type ChangeRequestDraft,
+		type RequestOutcome
+	} from '#lib/services/change-request.js';
 	import type { CompetencyQuestion } from '#lib/services/competency-question.js';
 	import { connectorRunnerDeps, runAllCompetencyQuestions } from '#lib/services/competency-question-runner.js';
 	import { runGates } from '#lib/services/gates/index.js';
@@ -25,7 +33,10 @@
 	import { sparqlConnector } from '#lib/services/sparql-connector.js';
 	import { savedQueriesStore } from '#lib/stores/saved-queries-store.svelte.js';
 	import { schemaStore } from '#lib/stores/schema-store.js';
+	import { useOpenDocumentation } from '#lib/utils/documentation-context.js';
 	import { appUrl } from '#lib/utils/urls.js';
+
+	const openDocumentation = useOpenDocumentation();
 
 	/** `undefined` while loading, `null` when no namespace is marked as the vocabulary yet. */
 	let core = $state<string | null | undefined>(undefined);
@@ -113,17 +124,22 @@
 		await load();
 	});
 
+	const OUTCOME_ENTRY: Record<RequestOutcome, (r: ChangeRequest, rationale: string) => ChangeLogEntryInput> = {
+		approved: approvedRequestEntry,
+		rejected: rejectedRequestEntry,
+		returned: returnedRequestEntry,
+		'scope-change': scopeChangeRequestEntry
+	};
+
 	const decide = (iri: string, outcome: RequestOutcome, rationale: string) => guarded(async () => {
 		const request = requests.find((r) => r.iri === iri);
 		if (!request) return;
 		await sparqlConnector.decideChangeRequest(iri, outcome, { rationale, decidedBy: page.data.user?.sub ?? '' });
 		await load();
-		// An approved request leaves a change log entry; a failing log write is shown, the decision stays.
-		if (outcome === 'approved') {
-			const problem = await recordChange(approvedRequestEntry(request, rationale));
-			if (problem) error = problem;
-			else entries = await readLog();
-		}
+		// Every decision leaves a change log entry (STORY-657); a failing log write is shown, the decision stays.
+		const problem = await recordChange(OUTCOME_ENTRY[outcome](request, rationale));
+		if (problem) error = problem;
+		else entries = await readLog();
 	});
 
 	/** One request: the backend writes `owl:versionInfo` and the release entry together, stamping who and when. */
@@ -159,7 +175,12 @@
 </svelte:head>
 
 <div class="governance-page">
-	<h1>Governance</h1>
+	<div class="title-row">
+		<h1>Governance</h1>
+		{#if openDocumentation}
+			<button type="button" class="doc-link" onclick={() => openDocumentation('pipeline-governance')}>What is this?</button>
+		{/if}
+	</div>
 
 	{#if error}
 		<p class="error" role="alert">{error}</p>
@@ -211,9 +232,30 @@
 		gap: 1.25rem;
 	}
 
+	.title-row {
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+	}
+
 	h1 {
 		font-size: 1.3rem;
 		margin: 0;
+	}
+
+	.doc-link {
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--color-accent);
+		font-size: 0.85rem;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		cursor: pointer;
+	}
+
+	.doc-link:hover {
+		color: var(--color-accent-hover);
 	}
 
 	h2 {
@@ -224,5 +266,26 @@
 	.error {
 		color: var(--color-error);
 		font-size: 0.85rem;
+	}
+
+	/* The global button reset (app.css) strips border/background from every bare <button>; the restore
+	   rule for that is scoped to .workbench-page/.report-page, which this page doesn't match. Scoped to
+	   just the two top-level triggers rather than widening that global selector. */
+	[data-testid='open-release'],
+	[data-testid='new-request'] {
+		padding: 0.35rem 0.85rem;
+		border: 1px solid var(--color-accent);
+		border-radius: 6px;
+		background: var(--color-accent);
+		color: #fff;
+		font-size: 0.85rem;
+		font-weight: 500;
+		line-height: 1.3;
+	}
+
+	[data-testid='open-release']:hover,
+	[data-testid='new-request']:hover {
+		background: var(--color-accent-hover);
+		border-color: var(--color-accent-hover);
 	}
 </style>

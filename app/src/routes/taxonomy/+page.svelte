@@ -6,7 +6,6 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import TaxonomyViews from '#lib/components/TaxonomyViews.svelte';
-	import VocabularyNamespaceSwitcher from '#lib/components/VocabularyNamespaceSwitcher.svelte';
 	import { DEFAULT_NAMESPACE_BASE_IRI } from '#lib/config.js';
 	import type { Concept, ConceptScheme } from '#lib/services/skos-concept.js';
 	import { runGates } from '#lib/services/gates/index.js';
@@ -116,9 +115,6 @@
 	<header>
 		<h1>Taxonomy</h1>
 		<div class="header-controls">
-			{#if core}
-				<VocabularyNamespaceSwitcher namespaces={vocabNamespaces} active={core} onSelect={switchNamespace} />
-			{/if}
 			<label>
 				Class namespace
 				<select
@@ -147,6 +143,9 @@
 			{schemes}
 			{classTree}
 			{findings}
+			namespaces={vocabNamespaces}
+			activeNamespace={core}
+			onSwitchNamespace={switchNamespace}
 			view={urlState.view}
 			scheme={urlState.scheme}
 			onViewChange={(view) => setUrlState({ ...urlState, view })}

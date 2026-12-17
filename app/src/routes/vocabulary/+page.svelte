@@ -27,12 +27,12 @@
 	import VocabularySchemesTab from '#lib/components/VocabularySchemesTab.svelte';
 	import VocabularyTabs from '#lib/components/VocabularyTabs.svelte';
 	import VocabularyNamespacePicker from '#lib/components/VocabularyNamespacePicker.svelte';
-	import VocabularyNamespaceSwitcher from '#lib/components/VocabularyNamespaceSwitcher.svelte';
 	import { resolveActiveNamespace, withNamespaceParam } from '#lib/services/namespace-switcher-url.js';
 	import { planBackfillWrites, proposeBackfill, type BackfillProposal, type BackfillRow } from '#lib/services/concept-backfill.js';
 	import { changeKindForConceptEdit, conceptChangeSummary, conceptHistory, relationEntry, type ChangeLogEntryInput, type HistoryNote } from '#lib/services/change-log.js';
 	import { fetchChangeLog } from '#lib/services/changelog-client.js';
-	import type { SchemeMetadata } from '#lib/services/scheme-metadata.js';
+	import { utcTimestamp, type SchemeMetadata } from '#lib/services/scheme-metadata.js';
+	import { withTranslatedField, type TranslatableField } from '#lib/services/translate-concept.js';
 	import { recordChange } from '#lib/services/change-log-actions.js';
 	import { reviewConceptUrl, reviewSchemeUrl } from '#lib/services/review-links.js';
 	import { schemeIdForIri } from '#lib/services/scheme-id.js';
@@ -109,6 +109,9 @@
 	let selectedIri = $state<string | null>(null);
 	/** `null` = closed, `'new'` = adding, otherwise the concept being edited. */
 	let editing = $state<Concept | 'new' | null>(null);
+	/** From a gate's Open link (`?translateTo=`, STORY-674): opens `editing`'s Translate modal
+	 *  automatically, pre-selected to this language. */
+	let initialTranslateTo = $state<string | null>(null);
 	let deprecating = $state<Concept | null>(null);
 	let promoting = $state<Concept | null>(null);
 	/** The duplicate being merged, with the classes that point at it. */
@@ -188,7 +191,16 @@
 			reloadKey++;
 			// A link from the Model checks: `/vocabulary?concept=<iri>`.
 			const wanted = page.url.searchParams.get('concept');
-			if (wanted && !selectedIri && concepts.some((c) => c.iri === wanted)) selectedIri = wanted;
+			if (wanted && !selectedIri && concepts.some((c) => c.iri === wanted)) {
+				selectedIri = wanted;
+				// A link from the incomplete-language-coverage gate also carries `translateTo=<lang>`
+				// (STORY-674): opens the concept straight into its Translate modal, pre-selected.
+				const translateTo = page.url.searchParams.get('translateTo');
+				if (translateTo) {
+					editing = concepts.find((c) => c.iri === wanted) ?? editing;
+					initialTranslateTo = translateTo;
+				}
+			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load the vocabulary';
 		}
@@ -257,6 +269,34 @@
 		rationale = '';
 		await load();
 		await log(entry);
+	}
+
+	/** The browser never learns which backend provider translated a text (`/config` reports only
+	 *  whether one is configured); the provenance mark names the feature generically instead. */
+	const TRANSLATION_PROVENANCE_PROVIDER = 'Machine translation';
+
+	/** Accepting one field's translated suggestion (STORY-671): merges it into the concept's draft and
+	 *  saves through `updateConcept`'s `markTranslated` option, so the value and its provenance mark are
+	 *  written in one update. */
+	async function translateConceptField(field: TranslatableField, lang: string, text: string) {
+		if (!core || !editing || editing === 'new') return;
+		const target = editing;
+		const draft = withTranslatedField(target, field, lang, text);
+		await sparqlConnector.updateConcept(core, target.iri, draft, {
+			markTranslated: { field, lang, provider: TRANSLATION_PROVENANCE_PROVIDER, at: utcTimestamp() }
+		});
+		await load();
+		editing = concepts.find((c) => c.iri === target.iri) ?? editing;
+	}
+
+	/** Accepting rows of the bulk "Translate scheme" run (STORY-673): writes every row's field and its
+	 *  provenance mark in one update, through the same connector method as the single-concept action. */
+	async function translateSchemeConcepts(
+		entries: { conceptIri: string; field: TranslatableField; lang: string; text: string }[]
+	) {
+		if (!core) return;
+		await sparqlConnector.bulkTranslateConcepts(core, entries, TRANSLATION_PROVENANCE_PROVIDER, utcTimestamp());
+		await load();
 	}
 
 	async function addAlternative(conceptIri: string, text: string, lang: string) {
@@ -585,6 +625,12 @@
 		await load();
 	}
 
+	async function savePrimaryLanguage(schemeIri: string, lang: string) {
+		if (!core) return;
+		await sparqlConnector.updateConceptSchemePrimaryLanguage(core, schemeIri, lang);
+		await load();
+	}
+
 	onMount(() => {
 		if (page.data.user) void load();
 	});
@@ -599,7 +645,6 @@
 		<h1>Vocabulary</h1>
 		{#if core}
 			<span class="header-actions">
-				<VocabularyNamespaceSwitcher namespaces={vocabNamespaces} active={core} onSelect={switchNamespace} />
 				<CopyLinkButton path="/review/glossary" label="Copy link to the read-only glossary" />
 				<button type="button" onclick={openImport} data-testid="import-vocabulary">Import</button>
 				<button type="button" onclick={() => (exporting = true)} data-testid="export-vocabulary">Export</button>
@@ -626,6 +671,9 @@
 						{core}
 						connector={sparqlConnector}
 						{schemes}
+						namespaces={vocabNamespaces}
+						activeNamespace={core}
+						onSwitchNamespace={switchNamespace}
 						{findings}
 						{selectedIri}
 						{reloadKey}
@@ -777,9 +825,11 @@
 			onStateChange={setListState}
 			onAdd={addScheme}
 			onSaveLanguage={saveLanguage}
+			onSavePrimaryLanguage={savePrimaryLanguage}
 			onSaveScope={saveScope}
 			onSaveMetadata={saveMetadata}
 			onDelete={deleteScheme}
+			onBulkTranslate={translateSchemeConcepts}
 		/>
 		{/if}
 	{/if}
@@ -804,7 +854,10 @@
 <Modal
 	isOpen={editing !== null}
 	title={editing === 'new' ? 'Add concept' : 'Edit concept'}
-	onClose={() => (editing = null)}
+	onClose={() => {
+		editing = null;
+		initialTranslateTo = null;
+	}}
 	maxWidth="640px"
 	dismissible={false}
 >
@@ -816,8 +869,10 @@
 			onSave={save}
 			onCancel={() => (editing = null)}
 			onAddAlternative={addAlternative}
+			onTranslate={translateConceptField}
 			{collections}
 			{businessUnits}
+			initialTranslateTo={initialTranslateTo ?? undefined}
 			bind:rationale
 		/>
 	{/if}
@@ -912,12 +967,12 @@
 	}
 
 	.header-actions button {
-		padding: 0.3rem 0.8rem;
+		padding: 0.15rem 0.6rem;
 		border: 1px solid var(--color-accent);
 		border-radius: 6px;
 		background: transparent;
 		color: var(--color-accent);
-		font-size: 0.85rem;
+		font-size: 0.8rem;
 	}
 
 	.header-actions button:hover:not(:disabled) {

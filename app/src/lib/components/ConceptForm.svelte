@@ -6,6 +6,9 @@
 	import { resolveAuthorityInput, type BusinessUnit } from '#lib/services/business-unit.js';
 	import AuthorityPicker from './AuthorityPicker.svelte';
 	import RationaleField from './RationaleField.svelte';
+	import TranslateConceptModal from './TranslateConceptModal.svelte';
+	import { TRANSLATION_ENABLED } from '#lib/config.js';
+	import type { TranslatableField } from '#lib/services/translate-concept.js';
 	import {
 		COMMON_LANG_TAGS,
 		conceptTitle,
@@ -35,9 +38,33 @@
 		collections?: SkosCollection[];
 		/** The business units that can hold authority; a typed name that matches none is created on save. */
 		businessUnits?: BusinessUnit[];
+		/** Whether the backend has a translation provider configured (STORY-669); the Translate button
+		 *  is disabled, not hidden, when false. */
+		translationEnabled?: boolean;
+		/** Accepts one translated field for `initial` (STORY-671); the Translate button only shows when
+		 *  both this and `initial` (an existing concept to translate) are present. */
+		onTranslate?: (field: TranslatableField, lang: string, text: string) => Promise<void>;
+		/** Opens the Translate modal automatically, pre-selected to this language (auto-translate-voc
+		 *  STORY-674) — set from the `incomplete-language-coverage` gate's Open link (`?translateTo=`). */
+		initialTranslateTo?: string;
 	}
 
-	let { initial, schemes, existing, onSave, onCancel, onAddAlternative, rationale = $bindable(''), collections = [], businessUnits = [] }: Props = $props();
+	let {
+		initial,
+		schemes,
+		existing,
+		onSave,
+		onCancel,
+		onAddAlternative,
+		rationale = $bindable(''),
+		collections = [],
+		businessUnits = [],
+		translationEnabled = TRANSLATION_ENABLED,
+		onTranslate,
+		initialTranslateTo
+	}: Props = $props();
+
+	let showTranslate = $state(Boolean(initial && onTranslate && initialTranslateTo));
 
 	const memberOf = $derived(initial ? collectionsOfConcept(collections, initial.iri) : []);
 
@@ -213,6 +240,7 @@
 	}
 
 	function removeLanguage() {
+		if (isPrimaryLang(tab.lang)) return;
 		tabs.splice(activeIndex, 1);
 		confirmRemove = false;
 		activeIndex = Math.min(activeIndex, tabs.length - 1);
@@ -249,6 +277,57 @@
 			busy = false;
 		}
 	}
+
+	/** The open concept's scheme's primary language (auto-translate-voc STORY-680), if any — passed to
+	 *  the Translate modal so it prefers that language's own text as the source. */
+	const schemePrimaryLanguage = $derived(schemes.find((s) => s.iri === schemeIri)?.primaryLanguage);
+
+	const addableLangTags = $derived(
+		COMMON_LANG_TAGS.filter(
+			(code) => !tabs.some((t) => sameLang(t.lang, code)) && !(schemePrimaryLanguage && sameLang(code, schemePrimaryLanguage))
+		)
+	);
+
+	/** Whether `lang` is the scheme's primary language, for marking its tab. */
+	function isPrimaryLang(lang: string): boolean {
+		return Boolean(schemePrimaryLanguage) && sameLang(lang, schemePrimaryLanguage!);
+	}
+
+	/** The modal's pre-selected target language; starts from the gate-link value (STORY-674) and is
+	 *  overridden by `openTranslate` below for a manual click. */
+	let translateTarget = $state(initialTranslateTo);
+
+	/** Opens Translate from the toolbar button: once the scheme has a primary (source) language, the
+	 *  tab the editor is already looking at is almost always the language they want to translate
+	 *  into, so pre-select it instead of leaving "Target language" blank. Without a primary language
+	 *  there's no reliable source, and when the open tab *is* the primary language it would be its
+	 *  own source, so both leave the target unset (STORY-674's gate-link value, if any). */
+	function openTranslate() {
+		const activeLang = tab.lang.trim().toLowerCase();
+		const primary = schemePrimaryLanguage?.trim().toLowerCase();
+		translateTarget = primary && activeLang && activeLang !== primary ? activeLang : initialTranslateTo;
+		showTranslate = true;
+	}
+
+	/** Wraps `onTranslate`: the write-and-reload itself is unchanged (STORY-671), but once it succeeds
+	 *  the accepted value is also applied to this form's own `tabs` — adding a tab when the language
+	 *  is not open yet, filling the field in place when it already is — so the still-open form shows it
+	 *  immediately (auto-translate-voc STORY-679) instead of only after a reload, and a later Save
+	 *  includes it instead of silently overwriting it with a stale snapshot. A rejected write leaves
+	 *  `tabs` untouched; the error still reaches the modal via the rejected promise. */
+	async function handleTranslate(field: TranslatableField, lang: string, text: string) {
+		if (!onTranslate) return;
+		await onTranslate(field, lang, text);
+		const key = lang.trim().toLowerCase();
+		let index = tabs.findIndex((t) => sameLang(t.lang, key));
+		if (index < 0) {
+			tabs.push(emptyTab(key));
+			index = tabs.length - 1;
+		}
+		if (field === 'prefLabel') tabs[index].pref = text;
+		else tabs[index].definition = text;
+		select(index);
+	}
 </script>
 
 <form onsubmit={submit} novalidate>
@@ -266,7 +345,7 @@
 				onclick={() => select(i)}
 				onkeydown={(e) => onTabKey(e, i)}
 			>
-				{tabName(t)}{#if problemTabs[i]}<span class="marker" title="This language has an error">!</span>{/if}
+				{tabName(t)}{#if isPrimaryLang(t.lang)}<span class="dot primary" title="The scheme's primary language"></span>{/if}{#if problemTabs[i]}<span class="marker" title="This language has an error">!</span>{/if}
 			</button>
 		{/each}
 	</div>
@@ -276,9 +355,20 @@
 			<input type="text" list="concept-form-langs" bind:value={newLang} placeholder="de" size="8" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addLanguage(); } }} />
 		</label>
 		<datalist id="concept-form-langs">
-			{#each COMMON_LANG_TAGS as code (code)}<option value={code}></option>{/each}
+			{#each addableLangTags as code (code)}<option value={code}></option>{/each}
 		</datalist>
 		<button type="button" class="secondary" onclick={addLanguage}>+ Add language</button>
+		{#if initial && onTranslate}
+			<button
+				type="button"
+				class="secondary"
+				disabled={!translationEnabled}
+				title={translationEnabled ? '' : 'Translation is not configured'}
+				onclick={openTranslate}
+			>
+				Translate
+			</button>
+		{/if}
 	</div>
 	{#if langError}<p class="error" role="alert">{langError}</p>{/if}
 
@@ -327,15 +417,6 @@
 				<span class="hint prompt">Add a scope note that tells this meaning apart from the other meanings of the term.</span>
 			{/if}
 		</div>
-		{#if confirmRemove}
-			<p class="confirm" role="alert">
-				Remove {tabName(tab)} and every text written in it?
-				<button type="button" class="secondary" onclick={removeLanguage}>Remove {tabName(tab)}</button>
-				<button type="button" class="secondary" onclick={() => (confirmRemove = false)}>Keep</button>
-			</p>
-		{:else}
-			<button type="button" class="link remove-language" disabled={tabs.length < 2} onclick={() => (confirmRemove = true)}>Remove language</button>
-		{/if}
 	</div>
 
 	<label>
@@ -390,10 +471,38 @@
 		<p class="error" role="alert">{saveError}</p>
 	{/if}
 	<div class="actions">
+		{#if confirmRemove}
+			<p class="confirm" role="alert">
+				Remove {tabName(tab)} and every text written in it?
+				<button type="button" class="secondary" onclick={removeLanguage}>Remove {tabName(tab)}</button>
+				<button type="button" class="secondary" onclick={() => (confirmRemove = false)}>Keep</button>
+			</p>
+		{:else}
+			<button
+				type="button"
+				class="danger remove-language"
+				disabled={tabs.length < 2 || isPrimaryLang(tab.lang)}
+				title={isPrimaryLang(tab.lang) ? "The scheme's primary language can't be removed" : ''}
+				onclick={() => (confirmRemove = true)}
+			>
+				Remove language
+			</button>
+		{/if}
 		<button type="button" class="secondary" onclick={onCancel} disabled={busy}>Cancel</button>
 		<button type="submit" class="primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
 	</div>
 </form>
+
+{#if initial && onTranslate}
+	<TranslateConceptModal
+		isOpen={showTranslate}
+		concept={initial}
+		onAccept={handleTranslate}
+		onClose={() => (showTranslate = false)}
+		initialTargetLang={translateTarget}
+		primaryLanguage={schemePrimaryLanguage}
+	/>
+{/if}
 
 <style>
 	form {
@@ -464,6 +573,16 @@
 		font-weight: 700;
 	}
 
+	.dot.primary {
+		display: inline-block;
+		width: 6px;
+		height: 6px;
+		margin-left: 0.4rem;
+		border-radius: 50%;
+		background: var(--color-warning);
+		vertical-align: middle;
+	}
+
 	.add-language {
 		display: flex;
 		align-items: flex-end;
@@ -477,8 +596,7 @@
 	}
 
 	.remove-language {
-		align-self: flex-start;
-		margin-left: 0;
+		margin-right: auto;
 	}
 
 	.hint {
@@ -523,8 +641,13 @@
 
 	.actions {
 		display: flex;
+		align-items: center;
 		justify-content: flex-end;
 		gap: 0.5rem;
+	}
+
+	.actions .confirm {
+		margin-right: auto;
 	}
 
 	button {
@@ -542,6 +665,11 @@
 		background: transparent;
 		border: 1px solid var(--color-border);
 		color: var(--color-text);
+	}
+
+	.danger {
+		background: var(--color-error);
+		color: #fff;
 	}
 
 	button:disabled {

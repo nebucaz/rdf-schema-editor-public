@@ -86,3 +86,77 @@ describe('SchemeLanguageForm (STORY-621)', () => {
 		expect(await screen.findByText('Concept scheme not found')).toBeInTheDocument();
 	});
 });
+
+describe('SchemeLanguageForm primary language (auto-translate-voc STORY-680)', () => {
+	it('shows no primary language field when onSavePrimaryLanguage is not given', () => {
+		render(SchemeLanguageForm, { props: { scheme: scheme(), onSave: vi.fn(async () => {}) } });
+		expect(screen.queryByLabelText('Primary language')).toBeNull();
+	});
+
+	it('shows the scheme\'s stored primary language and saves an edit through onSavePrimaryLanguage', async () => {
+		const onSavePrimaryLanguage = vi.fn(async () => {});
+		render(SchemeLanguageForm, {
+			props: { scheme: scheme({ primaryLanguage: 'en' }), onSave: vi.fn(async () => {}), onSavePrimaryLanguage }
+		});
+		expect((screen.getByLabelText('Primary language') as HTMLInputElement).value).toBe('en');
+		await fireEvent.input(screen.getByLabelText('Primary language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save primary language' }));
+		expect(onSavePrimaryLanguage).toHaveBeenCalledWith('de');
+		expect(await screen.findByText('Primary language saved.')).toBeInTheDocument();
+	});
+
+	it('rejects an invalid primary language tag without calling onSavePrimaryLanguage', async () => {
+		const onSavePrimaryLanguage = vi.fn(async () => {});
+		render(SchemeLanguageForm, { props: { scheme: scheme(), onSave: vi.fn(async () => {}), onSavePrimaryLanguage } });
+		await fireEvent.input(screen.getByLabelText('Primary language'), { target: { value: '??' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save primary language' }));
+		expect(screen.getByText('Invalid language tag "??"')).toBeInTheDocument();
+		expect(onSavePrimaryLanguage).not.toHaveBeenCalled();
+	});
+
+	it('shows a save failure beside the primary language button', async () => {
+		const onSavePrimaryLanguage = vi.fn(async () => {
+			throw new Error('Concept scheme not found');
+		});
+		render(SchemeLanguageForm, { props: { scheme: scheme(), onSave: vi.fn(async () => {}), onSavePrimaryLanguage } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save primary language' }));
+		expect(await screen.findByText('Concept scheme not found')).toBeInTheDocument();
+	});
+
+	it('marks the primary language\'s own tab with a dot', () => {
+		render(SchemeLanguageForm, {
+			props: {
+				scheme: scheme({ name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }], primaryLanguage: 'en' }),
+				onSave: vi.fn(async () => {}),
+				onSavePrimaryLanguage: vi.fn(async () => {})
+			}
+		});
+		expect(screen.getByRole('tab', { name: 'en' }).querySelector('.dot.primary')).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'de' }).querySelector('.dot.primary')).toBeNull();
+	});
+
+	it('moves the dot to match an unsaved edit to the primary language field', async () => {
+		render(SchemeLanguageForm, {
+			props: {
+				scheme: scheme({ name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }], primaryLanguage: 'en' }),
+				onSave: vi.fn(async () => {}),
+				onSavePrimaryLanguage: vi.fn(async () => {})
+			}
+		});
+		await fireEvent.input(screen.getByLabelText('Primary language'), { target: { value: 'de' } });
+		expect(screen.getByRole('tab', { name: 'de' }).querySelector('.dot.primary')).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'en' }).querySelector('.dot.primary')).toBeNull();
+	});
+
+	it('shows no dot on any tab when no primary language is set', () => {
+		render(SchemeLanguageForm, {
+			props: {
+				scheme: scheme({ name: [{ text: 'Glossary', lang: 'en' }, { text: 'Glossar', lang: 'de' }] }),
+				onSave: vi.fn(async () => {}),
+				onSavePrimaryLanguage: vi.fn(async () => {})
+			}
+		});
+		expect(screen.getByRole('tab', { name: 'en' }).querySelector('.dot.primary')).toBeNull();
+		expect(screen.getByRole('tab', { name: 'de' }).querySelector('.dot.primary')).toBeNull();
+	});
+});

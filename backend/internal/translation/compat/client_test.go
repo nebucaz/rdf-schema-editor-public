@@ -1,0 +1,185 @@
+package compat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation"
+)
+
+func chatCompletionsResponseBody(content string) string {
+	raw, _ := json.Marshal(map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]string{"role": "assistant", "content": content}},
+		},
+	})
+	return string(raw)
+}
+
+func TestTranslateSendsOneRequestAndParsesTheJSONArray(t *testing.T) {
+	requests := 0
+	var gotAuth, gotPath string
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`["Beschäftigungszuordnung", "Definiert wer zuständig ist"]`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "sk-compat-secret", BaseURL: server.URL, Model: "gpt-4o-mini"}, nil)
+
+	out, err := c.Translate(context.Background(), []translation.Item{
+		{ID: "prefLabel", Text: "Employment Assignment"},
+		{ID: "definition", Text: "Defines who is responsible"},
+	}, "en", "de")
+	if err != nil {
+		t.Fatalf("Translate error = %v", err)
+	}
+	if requests != 1 {
+		t.Errorf("requests = %d, want exactly 1 (one call per batch, not per item)", requests)
+	}
+	if gotAuth != "Bearer sk-compat-secret" {
+		t.Errorf("Authorization header = %q", gotAuth)
+	}
+	if gotPath != "/chat/completions" {
+		t.Errorf("path = %q, want /chat/completions", gotPath)
+	}
+	if gotBody["model"] != "gpt-4o-mini" {
+		t.Errorf("model = %v", gotBody["model"])
+	}
+	if len(out) != 2 || out[0].ID != "prefLabel" || out[0].Text != "Beschäftigungszuordnung" ||
+		out[1].ID != "definition" || out[1].Text != "Definiert wer zuständig ist" {
+		t.Errorf("Translate() = %+v", out)
+	}
+}
+
+func TestRequestShapeIsCorrectWhateverTheBaseURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		baseURL func(serverURL string) string
+	}{
+		{name: "direct-style endpoint", baseURL: func(u string) string { return u }},
+		{name: "gateway-style endpoint with a sub-path", baseURL: func(u string) string { return u + "/api/v1" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotPath string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				_, _ = w.Write([]byte(chatCompletionsResponseBody(`["x"]`)))
+			}))
+			defer server.Close()
+
+			c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: tc.baseURL(server.URL), Model: "m"}, nil)
+			if _, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "y"}}, "en", "de"); err != nil {
+				t.Fatalf("Translate error = %v", err)
+			}
+			wantSuffix := "/chat/completions"
+			if len(gotPath) < len(wantSuffix) || gotPath[len(gotPath)-len(wantSuffix):] != wantSuffix {
+				t.Errorf("path = %q, want it to end with %q", gotPath, wantSuffix)
+			}
+		})
+	}
+}
+
+func TestMalformedJSONResponseIsAClearError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`not json at all`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	if err == nil {
+		t.Fatal("want an error for a non-JSON model response")
+	}
+}
+
+func TestMismatchedArrayLengthIsAClearError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`["only one"]`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}, {ID: "b", Text: "y"}}, "en", "de")
+	if err == nil {
+		t.Fatal("want an error when the array length doesn't match the input")
+	}
+}
+
+func TestRateLimitResponseBecomesATypedError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("error = %v, want *APIError{StatusCode: 429}", err)
+	}
+}
+
+func TestUnauthorizedResponseBecomesATypedError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("error = %v, want *APIError{StatusCode: 401}", err)
+	}
+}
+
+func TestServerErrorResponseBecomesATypedError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("error = %v, want *APIError{StatusCode: 500}", err)
+	}
+}
+
+func TestAPIKeyNeverAppearsInTheErrorMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "sk-super-secret", BaseURL: server.URL, Model: "m"}, nil)
+	_, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if contains(err.Error(), "sk-super-secret") {
+		t.Errorf("error message leaked the API key: %q", err.Error())
+	}
+}
+
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) && (func() bool {
+		for i := 0; i+len(substr) <= len(s); i++ {
+			if s[i:i+len(substr)] == substr {
+				return true
+			}
+		}
+		return false
+	})()
+}

@@ -4,9 +4,11 @@
 	 *  toolbar above it. The page owns the URL state, the selection and the writes; this component only reads. */
 	import PagedListShell from '#lib/components/PagedListShell.svelte';
 	import ConceptList from '#lib/components/ConceptList.svelte';
+	import VocabularyNamespaceSwitcher from '#lib/components/VocabularyNamespaceSwitcher.svelte';
 	import type { GateFinding } from '#lib/services/gates/types.js';
 	import { pageCount } from '#lib/services/list-paging.js';
 	import { patchListState, type ListUrlState } from '#lib/services/list-url-state.js';
+	import type { FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import { CONCEPT_STATUSES, schemeDisplayName, type Concept, type ConceptScheme } from '#lib/services/skos-concept.js';
 
 	export const CONCEPTS_PAGE_SIZE = 25;
@@ -25,6 +27,11 @@
 		core: string;
 		connector: ConceptsTabConnector;
 		schemes: ConceptScheme[];
+		/** Every namespace marked `rse:vocabularyNamespace true` (STORY-661), for the switcher now rendered
+		 *  here instead of the page header. */
+		namespaces: FetchedNamespace[];
+		activeNamespace: string;
+		onSwitchNamespace: (baseIri: string) => void;
 		findings: GateFinding[];
 		selectedIri: string | null;
 		/** Bumped by the page after every write, so the list is read again. */
@@ -36,7 +43,22 @@
 		onBackfill: () => void;
 	}
 
-	let { core, connector, schemes, findings, selectedIri, reloadKey, listState, onStateChange, onSelect, onAdd, onBackfill }: Props = $props();
+	let {
+		core,
+		connector,
+		schemes,
+		namespaces,
+		activeNamespace,
+		onSwitchNamespace,
+		findings,
+		selectedIri,
+		reloadKey,
+		listState,
+		onStateChange,
+		onSelect,
+		onAdd,
+		onBackfill
+	}: Props = $props();
 
 	let rows = $state<Concept[]>([]);
 	let total = $state(0);
@@ -95,21 +117,22 @@
 		<button type="button" onclick={onBackfill} data-testid="backfill-concepts">Create concepts for unlinked classes</button>
 	{/snippet}
 	{#snippet filters()}
-		<label>
-			Status
-			<select value={listState.status} onchange={(e) => change({ status: e.currentTarget.value as ListUrlState['status'] })}>
-				<option value="">All</option>
-				{#each CONCEPT_STATUSES as s (s)}
-					<option value={s}>{s}</option>
-				{/each}
-			</select>
-		</label>
+		<VocabularyNamespaceSwitcher {namespaces} active={activeNamespace} onSelect={onSwitchNamespace} />
 		<label>
 			Scheme
 			<select value={listState.scheme} onchange={(e) => change({ scheme: e.currentTarget.value })}>
 				<option value="">All</option>
 				{#each schemes as scheme (scheme.iri)}
 					<option value={scheme.iri}>{schemeDisplayName(scheme)}{scheme.iri in schemeCounts ? ` (${schemeCounts[scheme.iri]})` : ''}</option>
+				{/each}
+			</select>
+		</label>
+		<label class="status">
+			Status
+			<select value={listState.status} onchange={(e) => change({ status: e.currentTarget.value as ListUrlState['status'] })}>
+				<option value="">All</option>
+				{#each CONCEPT_STATUSES as s (s)}
+					<option value={s}>{s}</option>
 				{/each}
 			</select>
 		</label>
@@ -145,6 +168,9 @@
 		gap: 0.25rem;
 		font-size: 0.8rem;
 		color: var(--color-text-muted);
+	}
+	label.status {
+		margin-left: auto;
 	}
 	select {
 		font-size: 0.9rem;

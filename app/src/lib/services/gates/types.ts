@@ -40,6 +40,10 @@ export interface GateFinding {
 	elementIri: string;
 	message: string;
 	fix?: GateFix;
+	/** The languages this finding is about, in the same order as named in `message` (auto-translate-voc
+	 *  STORY-674); only `incomplete-language-coverage` sets it today, so `gates/links.ts` can deep-link
+	 *  into the Translate action pre-filled with the first one. Every other gate leaves it absent. */
+	missingLanguages?: string[];
 }
 
 export interface GateOptions {

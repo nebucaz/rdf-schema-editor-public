@@ -6,13 +6,17 @@
 	import PagedListShell from '#lib/components/PagedListShell.svelte';
 	import SchemeLanguageForm from '#lib/components/SchemeLanguageForm.svelte';
 	import SchemeScopeForm from '#lib/components/SchemeScopeForm.svelte';
+	import TranslateSchemeModal from '#lib/components/TranslateSchemeModal.svelte';
+	import { TRANSLATION_ENABLED } from '#lib/config.js';
 	import { clampPage } from '#lib/services/list-paging.js';
+	import { conceptsInScheme } from '#lib/services/skos-concept.js';
 	import { DEFAULT_LIST_STATE, patchListState, type ListUrlState } from '#lib/services/list-url-state.js';
 	import { reviewSchemeUrl } from '#lib/services/review-links.js';
 	import { schemeIdForIri } from '#lib/services/scheme-id.js';
 	import { buildSchemeRows, filterSchemeRows } from '#lib/services/scheme-rows.js';
 	import type { SchemeMetadata } from '#lib/services/scheme-metadata.js';
 	import { schemeDisplayName, taggedTexts, type Concept, type ConceptScheme, type LangText, type SchemeScope } from '#lib/services/skos-concept.js';
+	import type { TranslatableField } from '#lib/services/translate-concept.js';
 	import { appUrl } from '#lib/utils/urls.js';
 
 	const PAGE_SIZE = 25;
@@ -28,6 +32,8 @@
 		/** Creates the scheme and resolves with its IRI. */
 		onAdd: (draft: { name: string; description: string }) => Promise<string>;
 		onSaveLanguage: (schemeIri: string, name: LangText[], description: LangText[]) => Promise<void>;
+		/** Replaces the scheme's primary language (auto-translate-voc STORY-680); an empty tag clears it. */
+		onSavePrimaryLanguage?: (schemeIri: string, lang: string) => Promise<void>;
 		onSaveScope: (schemeIri: string, scope: SchemeScope) => Promise<void>;
 		onSaveMetadata: (schemeIri: string, metadata: SchemeMetadata) => Promise<void>;
 		/** Without `force` a scheme with concepts or references is refused and what blocks it comes back. */
@@ -35,9 +41,31 @@
 			schemeIri: string,
 			force: boolean
 		) => Promise<{ deleted: boolean; concepts: string[]; linkedClasses: string[]; conceptProperties: string[]; collections: string[] }>;
+		/** Whether the backend has a translation provider configured (STORY-669); the Translate scheme
+		 *  button is disabled, not hidden, when false. */
+		translationEnabled?: boolean;
+		/** Writes every accepted row of a bulk Translate scheme run in one update (STORY-673). */
+		onBulkTranslate?: (entries: { conceptIri: string; field: TranslatableField; lang: string; text: string }[]) => Promise<void>;
 	}
 
-	let { core, schemes, concepts, listState, onStateChange, onAdd, onSaveLanguage, onSaveScope, onSaveMetadata, onDelete, initialSelectedIri = null }: Props = $props();
+	let {
+		core,
+		schemes,
+		concepts,
+		listState,
+		onStateChange,
+		onAdd,
+		onSaveLanguage,
+		onSavePrimaryLanguage,
+		onSaveScope,
+		onSaveMetadata,
+		onDelete,
+		initialSelectedIri = null,
+		translationEnabled = TRANSLATION_ENABLED,
+		onBulkTranslate
+	}: Props = $props();
+
+	let showTranslate = $state(false);
 
 	/* svelte-ignore state_referenced_locally */
 	let selectedIri = $state<string | null>(initialSelectedIri);
@@ -158,11 +186,24 @@
 				<button type="button" onclick={() => openConcepts(selected.iri)} data-testid="scheme-open-concepts">Open concepts</button>
 				<a href={appUrl(`/taxonomy?scheme=${encodeURIComponent(selected.iri)}`)} data-testid="scheme-taxonomy-link">Open taxonomy</a>
 				<a href={reviewSchemeUrl(schemeIdForIri(selected.iri, [core]))} data-testid="scheme-review-link">Printable view to share</a>
+				<button
+					type="button"
+					disabled={!translationEnabled}
+					title={translationEnabled ? '' : 'Translation is not configured'}
+					onclick={() => (showTranslate = true)}
+					data-testid="scheme-translate"
+				>
+					Translate scheme
+				</button>
 				<button type="button" class="danger" onclick={() => remove(selected.iri, false)} data-testid="scheme-delete">Delete scheme</button>
 			</p>
 			{#if deleteError}<p class="error" role="alert">{deleteError}</p>{/if}
 			{#key selected.iri}
-				<SchemeLanguageForm scheme={selected} onSave={(name, description) => onSaveLanguage(selected.iri, name, description)} />
+				<SchemeLanguageForm
+					scheme={selected}
+					onSave={(name, description) => onSaveLanguage(selected.iri, name, description)}
+					onSavePrimaryLanguage={onSavePrimaryLanguage ? (lang) => onSavePrimaryLanguage(selected.iri, lang) : undefined}
+				/>
 				<SchemeScopeForm
 					scheme={selected}
 					onSave={(scope) => onSaveScope(selected.iri, scope)}
@@ -174,6 +215,16 @@
 		{/if}
 	</section>
 </div>
+
+{#if selected && onBulkTranslate}
+	<TranslateSchemeModal
+		isOpen={showTranslate}
+		concepts={conceptsInScheme(concepts, selected.iri)}
+		onAccept={onBulkTranslate}
+		onClose={() => (showTranslate = false)}
+		primaryLanguage={selected.primaryLanguage}
+	/>
+{/if}
 
 <Modal isOpen={confirming !== null} title="Delete scheme" onClose={() => (confirming = null)}>
 	{#if confirming}

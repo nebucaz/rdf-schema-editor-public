@@ -1,0 +1,192 @@
+package translation
+
+import (
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestUnsetProviderDisablesTheFeature(t *testing.T) {
+	cases := []map[string]string{
+		{},
+		{"TRANSLATION_PROVIDER": ""},
+		{"TRANSLATION_PROVIDER": "  "},
+	}
+	for _, m := range cases {
+		s, err := LoadSettings(env(m))
+		if err != nil {
+			t.Fatalf("LoadSettings(%v) error = %v, want nil", m, err)
+		}
+		if s.Enabled() {
+			t.Errorf("LoadSettings(%v).Enabled() = true, want false", m)
+		}
+	}
+}
+
+func TestDeepLProviderDispatchesToItsOwnSettings(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":       "deepl",
+		"TRANSLATION_DEEPL_API_KEY":  "secret-key",
+		"TRANSLATION_DEEPL_BASE_URL": "https://api.deepl.com",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if !s.Enabled() {
+		t.Fatal("Enabled() = false, want true")
+	}
+	if s.DeepL.APIKey != "secret-key" || s.DeepL.BaseURL != "https://api.deepl.com" {
+		t.Errorf("DeepL settings = %+v", s.DeepL)
+	}
+}
+
+func TestDeepLProviderRequiresItsAPIKey(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{"TRANSLATION_PROVIDER": "deepl"}))
+	if err == nil {
+		t.Fatal("want an error when TRANSLATION_DEEPL_API_KEY is missing")
+	}
+}
+
+func TestLLMProviderDispatchesToItsOwnSettings(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":    "llm",
+		"TRANSLATION_LLM_API_KEY": "sk-ant-secret",
+		"TRANSLATION_LLM_MODEL":   "claude-haiku-5-5",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if !s.Enabled() {
+		t.Fatal("Enabled() = false, want true")
+	}
+	if s.LLM.APIKey != "sk-ant-secret" || s.LLM.Model != "claude-haiku-5-5" {
+		t.Errorf("LLM settings = %+v", s.LLM)
+	}
+}
+
+func TestLLMProviderRequiresItsAPIKey(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{"TRANSLATION_PROVIDER": "llm"}))
+	if err == nil {
+		t.Fatal("want an error when TRANSLATION_LLM_API_KEY is missing")
+	}
+}
+
+func TestUnrecognizedProviderRefusesStartup(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{"TRANSLATION_PROVIDER": "google"}))
+	if err == nil {
+		t.Fatal("want an error for an unrecognized TRANSLATION_PROVIDER")
+	}
+	if got := err.Error(); !strings.Contains(got, "deepl") || !strings.Contains(got, "llm") || !strings.Contains(got, "compat") {
+		t.Errorf("error = %q, want it to name all three allowed values", got)
+	}
+}
+
+func TestCompatProviderDispatchesToItsOwnSettings(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":        "compat",
+		"TRANSLATION_COMPAT_API_KEY":  "sk-compat-secret",
+		"TRANSLATION_COMPAT_BASE_URL": "https://openrouter.ai/api/v1",
+		"TRANSLATION_COMPAT_MODEL":    "openai/gpt-4o-mini",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if !s.Enabled() {
+		t.Fatal("Enabled() = false, want true")
+	}
+	if s.Compat.APIKey != "sk-compat-secret" || s.Compat.BaseURL != "https://openrouter.ai/api/v1" || s.Compat.Model != "openai/gpt-4o-mini" {
+		t.Errorf("Compat settings = %+v", s.Compat)
+	}
+}
+
+func TestCompatProviderRequiresEachOfItsThreeVars(t *testing.T) {
+	full := map[string]string{
+		"TRANSLATION_PROVIDER":        "compat",
+		"TRANSLATION_COMPAT_API_KEY":  "k",
+		"TRANSLATION_COMPAT_BASE_URL": "https://example.com/v1",
+		"TRANSLATION_COMPAT_MODEL":    "m",
+	}
+	for _, missing := range []string{"TRANSLATION_COMPAT_API_KEY", "TRANSLATION_COMPAT_BASE_URL", "TRANSLATION_COMPAT_MODEL"} {
+		m := map[string]string{}
+		for k, v := range full {
+			if k != missing {
+				m[k] = v
+			}
+		}
+		if _, err := LoadSettings(env(m)); err == nil {
+			t.Errorf("missing %s: want an error, got nil", missing)
+		} else if !strings.Contains(err.Error(), missing) {
+			t.Errorf("missing %s: error = %q, want it to name the missing variable", missing, err.Error())
+		}
+	}
+}
+
+func TestCompatBaseURLMustBeHTTPS(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":        "compat",
+		"TRANSLATION_COMPAT_API_KEY":  "k",
+		"TRANSLATION_COMPAT_BASE_URL": "http://example.com/v1",
+		"TRANSLATION_COMPAT_MODEL":    "m",
+	}))
+	if err == nil {
+		t.Fatal("want an error for a non-https TRANSLATION_COMPAT_BASE_URL")
+	}
+}
+
+func TestCompatProviderNoDefaultBaseURLOrModel(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":       "compat",
+		"TRANSLATION_COMPAT_API_KEY": "k",
+	}))
+	if err == nil {
+		t.Fatal("want an error: compat has no default base URL or model")
+	}
+}
+
+func TestBulkCapDefaultsAndValidates(t *testing.T) {
+	base := map[string]string{"TRANSLATION_PROVIDER": "deepl", "TRANSLATION_DEEPL_API_KEY": "k"}
+
+	s, err := LoadSettings(env(base))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if s.BulkCap != 200 {
+		t.Errorf("BulkCap = %d, want default 200", s.BulkCap)
+	}
+
+	withCap := func(v string) map[string]string {
+		m := map[string]string{}
+		for k, val := range base {
+			m[k] = val
+		}
+		m["TRANSLATION_BULK_CAP"] = v
+		return m
+	}
+
+	s, err = LoadSettings(env(withCap("50")))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if s.BulkCap != 50 {
+		t.Errorf("BulkCap = %d, want 50", s.BulkCap)
+	}
+
+	for _, bad := range []string{"0", "-5", "not-a-number"} {
+		if _, err := LoadSettings(env(withCap(bad))); err == nil {
+			t.Errorf("TRANSLATION_BULK_CAP=%q: want a startup error", bad)
+		}
+	}
+}
+
+func TestNoErrorMessageContainsTheAPIKey(t *testing.T) {
+	_, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER": "deepl", "TRANSLATION_DEEPL_API_KEY": "super-secret-key", "TRANSLATION_BULK_CAP": "nope",
+	}))
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), "super-secret-key") {
+		t.Errorf("error message leaked the API key: %q", err.Error())
+	}
+}

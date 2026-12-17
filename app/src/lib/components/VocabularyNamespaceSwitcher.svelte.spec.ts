@@ -12,7 +12,7 @@ describe('VocabularyNamespaceSwitcher (STORY-634)', () => {
 		render(VocabularyNamespaceSwitcher, {
 			props: { namespaces: [ns('http://e/core', 'core'), ns('http://e/gov', 'gov')], active: 'http://e/gov', onSelect: vi.fn() }
 		});
-		const select = screen.getByLabelText('Vocabulary namespace') as HTMLSelectElement;
+		const select = screen.getByLabelText('Vocabulary') as HTMLSelectElement;
 		expect([...select.options].map((o) => o.value)).toEqual(['http://e/core', 'http://e/gov']);
 		expect(select.value).toBe('http://e/gov');
 	});
@@ -22,7 +22,7 @@ describe('VocabularyNamespaceSwitcher (STORY-634)', () => {
 		render(VocabularyNamespaceSwitcher, {
 			props: { namespaces: [ns('http://e/core', 'core'), ns('http://e/gov', 'gov')], active: 'http://e/core', onSelect }
 		});
-		await fireEvent.change(screen.getByLabelText('Vocabulary namespace'), { target: { value: 'http://e/gov' } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary'), { target: { value: 'http://e/gov' } });
 		expect(onSelect).toHaveBeenCalledWith('http://e/gov');
 	});
 
@@ -30,7 +30,7 @@ describe('VocabularyNamespaceSwitcher (STORY-634)', () => {
 		render(VocabularyNamespaceSwitcher, {
 			props: { namespaces: [ns('http://e/core', 'core')], active: 'http://e/core', onSelect: vi.fn() }
 		});
-		const select = screen.getByLabelText('Vocabulary namespace') as HTMLSelectElement;
+		const select = screen.getByLabelText('Vocabulary') as HTMLSelectElement;
 		expect(select.options).toHaveLength(1);
 		expect(select.value).toBe('http://e/core');
 	});
