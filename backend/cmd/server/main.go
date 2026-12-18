@@ -73,6 +73,9 @@ func main() {
 		}
 		translationHandler = handler.NewTranslateHandler(provider, translationSettings.BulkCap)
 		log.Printf("translation provider configured (%s)", translationSettings.Provider)
+		if translationSettings.Provider == translation.ProviderCompat {
+			log.Printf("translation: compat base URL = %s", translationSettings.Compat.BaseURL)
+		}
 	}
 
 	healthHandler := &handler.HealthHandler{}

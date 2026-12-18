@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation"
@@ -84,6 +85,7 @@ func (h *TranslateHandler) Translate(w http.ResponseWriter, r *http.Request) {
 
 	translated, err := h.provider.Translate(r.Context(), items, req.SourceLang, req.TargetLang)
 	if err != nil {
+		log.Printf("translation: provider error: %v", err)
 		writeJSONError(w, http.StatusBadGateway, "Translation provider error: "+err.Error())
 		return
 	}

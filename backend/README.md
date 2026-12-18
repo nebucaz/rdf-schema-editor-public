@@ -216,6 +216,14 @@ the value again, so a saved value is either "machine-translated, unreviewed-sinc
 all. See `spec/auto-translate-voc/plan.md` for the full design and `spec/auto-translate-voc/RUNBOOK.md` for the
 human check against the real DeepL/Claude APIs.
 
+A provider failure (unreachable host, non-2xx response, undecodable response) is logged server-side
+(`log.Printf`, `spec/ent-debug/plan.md`), alongside the resolved `compat` base URL at startup, so a reported
+502/404 can be diagnosed from the backend's own log instead of only the browser's Network tab. The log line
+always carries the target host and the failure kind (unreachable / status code / decode failure), and on a
+decode failure a short, explicitly truncated (200 bytes) prefix of the raw response body — useful since a
+self-hosted gateway often answers with an HTML error page instead of JSON. It never logs translated item text,
+an API key, or an un-truncated response body.
+
 ### Validation issues (`/issues*`)
 
 Each finding id (see `validation.FindingID`) has one issue node in `<default base>/issues`, written only by the backend

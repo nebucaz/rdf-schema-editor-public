@@ -1,15 +1,29 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/translation"
 )
+
+// captureLog redirects the standard logger's output to a buffer for the duration of fn, restoring
+// the previous output afterward, and returns what was logged.
+func captureLog(fn func()) string {
+	orig := log.Writer()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(orig)
+	fn()
+	return buf.String()
+}
 
 func messagesResponseBody(text string) string {
 	raw, _ := json.Marshal(map[string]any{
@@ -99,6 +113,70 @@ func TestRateLimitResponseBecomesATypedError(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("error = %v, want *APIError{StatusCode: 429}", err)
+	}
+}
+
+func TestUnreachableServerLogsTheTargetHost(t *testing.T) {
+	c := NewClient(translation.LLMSettings{APIKey: "k", Model: "m"}, nil)
+	c.BaseURL = "http://127.0.0.1:1"
+	var err error
+	logOutput := captureLog(func() {
+		_, err = c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	})
+	if err == nil {
+		t.Fatal("want an error for an unreachable host")
+	}
+	if !strings.Contains(logOutput, "127.0.0.1:1") {
+		t.Errorf("log output = %q, want it to mention the target host", logOutput)
+	}
+}
+
+func TestNon2xxResponseLogsTheHostAndStatusCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.LLMSettings{APIKey: "k", Model: "m"}, nil)
+	c.BaseURL = server.URL
+	var err error
+	logOutput := captureLog(func() {
+		_, err = c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	})
+	if err == nil {
+		t.Fatal("want an error for a 429 response")
+	}
+	if !strings.Contains(logOutput, server.URL) || !strings.Contains(logOutput, "429") {
+		t.Errorf("log output = %q, want it to mention the host and status 429", logOutput)
+	}
+}
+
+func TestDecodeFailureLogsATruncatedBodySnippet(t *testing.T) {
+	htmlBody := "<html><body>502 Bad Gateway from upstream proxy, this is a long error page not JSON at all " +
+		strings.Repeat("x", 400) + "</body></html>"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(htmlBody))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.LLMSettings{APIKey: "k", Model: "m"}, nil)
+	c.BaseURL = server.URL
+	var err error
+	logOutput := captureLog(func() {
+		_, err = c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "x"}}, "en", "de")
+	})
+	if err == nil {
+		t.Fatal("want an error for a non-JSON response body")
+	}
+	if !strings.Contains(logOutput, server.URL) {
+		t.Errorf("log output = %q, want it to mention the host", logOutput)
+	}
+	if !strings.Contains(logOutput, "502 Bad Gateway from upstream proxy") {
+		t.Errorf("log output = %q, want it to contain a prefix of the body", logOutput)
+	}
+	if strings.Contains(logOutput, htmlBody) {
+		t.Errorf("log output contains the full body untruncated: %q", logOutput)
 	}
 }
 

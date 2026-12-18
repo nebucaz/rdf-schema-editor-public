@@ -446,6 +446,42 @@ describe('ConceptForm marks the scheme\'s primary language tab (auto-translate-v
 	});
 });
 
+describe('ConceptForm suggests the scheme\'s primary language to add (ent-debug STORY-002)', () => {
+	function addableLangs(): string[] {
+		const datalist = document.getElementById('concept-form-langs');
+		return Array.from(datalist?.querySelectorAll('option') ?? []).map((o) => o.getAttribute('value') ?? '');
+	}
+
+	it('shows the primary language first when the concept has no tab for it yet', () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Kunde', lang: 'de' }], altLabels: [], definitions: [] }),
+			schemes: withPrimaryLang
+		});
+		const options = addableLangs();
+		expect(options).toContain('en');
+		expect(options[0]).toBe('en');
+	});
+
+	it('does not suggest the primary language again once a tab for it already exists', () => {
+		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Customer', lang: 'en' }, { text: 'Kunde', lang: 'de' }], altLabels: [], definitions: [] }),
+			schemes: withPrimaryLang
+		});
+		expect(addableLangs()).not.toContain('en');
+	});
+
+	it('produces the same suggestion list as before when the scheme has no primary language', () => {
+		setup({
+			initial: concept({ prefLabels: [{ text: 'Kunde', lang: 'de' }], altLabels: [], definitions: [] })
+		});
+		const options = addableLangs();
+		expect(options).not.toContain('de');
+		expect(options.length).toBeGreaterThan(0);
+	});
+});
+
 describe('ConceptForm prefills Translate\'s target language from the active tab (auto-translate-voc)', () => {
 	it('pre-selects the active (non-primary) language tab as the target when the scheme has a primary language', async () => {
 		const withPrimaryLang = [{ ...schemes[0], primaryLanguage: 'en' }];

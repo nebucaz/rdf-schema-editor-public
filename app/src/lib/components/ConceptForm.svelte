@@ -282,11 +282,17 @@
 	 *  the Translate modal so it prefers that language's own text as the source. */
 	const schemePrimaryLanguage = $derived(schemes.find((s) => s.iri === schemeIri)?.primaryLanguage);
 
-	const addableLangTags = $derived(
-		COMMON_LANG_TAGS.filter(
-			(code) => !tabs.some((t) => sameLang(t.lang, code)) && !(schemePrimaryLanguage && sameLang(code, schemePrimaryLanguage))
-		)
-	);
+	/** The scheme's primary language, when it doesn't already have a tab open — the one case the
+	 *  add-language suggestion list should surface first (ent-debug STORY-002: it must never be
+	 *  unconditionally excluded, which hid the one tag an editor is most likely to be missing). */
+	const addableLangTags = $derived.by(() => {
+		const addable = COMMON_LANG_TAGS.filter((code) => !tabs.some((t) => sameLang(t.lang, code)));
+		if (!schemePrimaryLanguage) return addable;
+		const primaryIndex = addable.findIndex((code) => sameLang(code, schemePrimaryLanguage));
+		if (primaryIndex <= 0) return addable;
+		const [primary] = addable.splice(primaryIndex, 1);
+		return [primary, ...addable];
+	});
 
 	/** Whether `lang` is the scheme's primary language, for marking its tab. */
 	function isPrimaryLang(lang: string): boolean {

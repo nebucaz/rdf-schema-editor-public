@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,6 +88,30 @@ func TestTranslateHandler_ProviderErrorIs502(t *testing.T) {
 
 	if w.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502 when the provider errors", w.Code)
+	}
+}
+
+func TestTranslateHandler_ProviderErrorIsLogged(t *testing.T) {
+	origOutput := log.Writer()
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOutput)
+
+	h := NewTranslateHandler(&fakeProvider{err: fmt.Errorf("provider exploded")}, 200)
+	body := `{"sourceLang":"en","targetLang":"de","items":[{"id":"a","text":"x"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/translation/translate", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	h.Translate(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 when the provider errors", w.Code)
+	}
+	gotBody := w.Body.String()
+	if !strings.Contains(gotBody, "provider exploded") {
+		t.Errorf("response body = %q, want it unchanged, still containing the provider error", gotBody)
+	}
+	if !strings.Contains(logBuf.String(), "provider exploded") {
+		t.Errorf("log output = %q, want it to contain the provider error", logBuf.String())
 	}
 }
 
