@@ -117,6 +117,7 @@ func TestRequestShapeIsCorrectWhateverTheBaseURL(t *testing.T) {
 	}{
 		{name: "direct-style endpoint", baseURL: func(u string) string { return u }},
 		{name: "gateway-style endpoint with a sub-path", baseURL: func(u string) string { return u + "/api/v1" }},
+		{name: "base URL that already is the full completions endpoint", baseURL: func(u string) string { return u + "/chat/completions" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,7 +136,27 @@ func TestRequestShapeIsCorrectWhateverTheBaseURL(t *testing.T) {
 			if len(gotPath) < len(wantSuffix) || gotPath[len(gotPath)-len(wantSuffix):] != wantSuffix {
 				t.Errorf("path = %q, want it to end with %q", gotPath, wantSuffix)
 			}
+			if gotPath != "/chat/completions" && gotPath != "/api/v1/chat/completions" {
+				t.Errorf("path = %q, want the suffix never doubled", gotPath)
+			}
 		})
+	}
+}
+
+func TestModelFieldIsOmittedWhenUnconfigured(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`["x"]`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL}, nil)
+	if _, err := c.Translate(context.Background(), []translation.Item{{ID: "a", Text: "y"}}, "en", "de"); err != nil {
+		t.Fatalf("Translate error = %v", err)
+	}
+	if _, present := gotBody["model"]; present {
+		t.Errorf("request body has a %q key, want it omitted when TRANSLATION_COMPAT_MODEL is unset", "model")
 	}
 }
 

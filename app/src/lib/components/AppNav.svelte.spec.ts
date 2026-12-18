@@ -9,7 +9,8 @@ const LINKS = [
 	['Report', '/workbench', '/workbench'],
 	['Validation', '/validation', '/validation'],
 	['Issues', '/issues', '/issues'],
-	['Ontology', '/pipeline', '/pipeline']
+	['Ontology', '/pipeline', '/pipeline'],
+	['Chat', '/chat', '/chat']
 ] as const;
 
 function renderAt(pathname: string) {
@@ -24,7 +25,7 @@ function currentLabels() {
 }
 
 describe('AppNav', () => {
-	it('renders a Main nav with the six links in order', () => {
+	it('renders a Main nav with the seven links in order', () => {
 		renderAt('/');
 		expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy();
 		const links = screen.getAllByRole('link');
@@ -100,7 +101,8 @@ describe('AppNav', () => {
 				['Schema', '/'],
 				['Validation', '/validation'],
 				['Issues', '/issues'],
-				['Ontology', '/pipeline']
+				['Ontology', '/pipeline'],
+				['Chat', '/chat']
 			]);
 		});
 
@@ -109,7 +111,7 @@ describe('AppNav', () => {
 			renderAt('/reports/abc');
 			expect(screen.queryAllByRole('link')).toHaveLength(0);
 			await fireEvent.click(screen.getByRole('button', { name: 'Navigation' }));
-			expect(screen.getAllByRole('menuitem')).toHaveLength(6);
+			expect(screen.getAllByRole('menuitem')).toHaveLength(7);
 		});
 	});
 });

@@ -49,6 +49,7 @@ export type RuntimeConfigResult =
 			issueTracker: IssueTrackerConfig;
 			serviceNow: ServiceNowConfig;
 			translationEnabled: boolean;
+			assistantEnabled: boolean;
 	  }
 	| { ok: false; message: string };
 
@@ -64,6 +65,7 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			issueTracker?: { name?: unknown; enabled?: unknown } | null;
 			serviceNow?: { enabled?: unknown; name?: unknown; bulkCap?: unknown; syncEnabled?: unknown } | null;
 			translation?: { enabled?: unknown } | null;
+			assistant?: { enabled?: unknown } | null;
 		};
 		if (typeof body.defaultNamespaceBaseIri !== 'string' || !body.defaultNamespaceBaseIri) {
 			return { ok: false, message: `GET ${url} returned no defaultNamespaceBaseIri` };
@@ -82,7 +84,8 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 				bulkCap: typeof body.serviceNow?.bulkCap === 'number' ? body.serviceNow.bulkCap : 0,
 				syncEnabled: body.serviceNow?.syncEnabled === true
 			},
-			translationEnabled: body.translation?.enabled === true
+			translationEnabled: body.translation?.enabled === true,
+			assistantEnabled: body.assistant?.enabled === true
 		};
 	} catch (e) {
 		return { ok: false, message: e instanceof Error ? e.message : String(e) };
@@ -106,6 +109,9 @@ export const SERVICE_NOW: ServiceNowConfig = loaded?.ok ? loaded.serviceNow : NO
 
 /** Whether a translation provider is configured (`POST /api/translation/translate`); false until loaded and in tests/builds. */
 export const TRANSLATION_ENABLED: boolean = loaded?.ok ? loaded.translationEnabled : false;
+
+/** Whether the chat assistant is configured (`POST /api/assistant/chat`); false until loaded and in tests/builds. */
+export const ASSISTANT_ENABLED: boolean = loaded?.ok ? loaded.assistantEnabled : false;
 
 /**
  * The default (pre-existing, backend-configured) namespace's base IRI — the single seed value every

@@ -28,6 +28,8 @@ export interface RouteView {
 	isReviewView: boolean;
 	/** `/reports/<id>` — a saved query's live report page (query-workbench STORY-198). */
 	isReportView: boolean;
+	/** `/chat` — the ontology/vocabulary chat assistant (graph-assistant STORY-007). */
+	isChatView: boolean;
 	isCanvasView: boolean;
 	/** The settings menu's View Triples entry: every page except the read-only `/review/*` ones. */
 	canViewTriples: boolean;
@@ -47,6 +49,7 @@ export function resolveRouteView(browserPathname: string): RouteView {
 	const isTaxonomyView = pathname.startsWith('/taxonomy');
 	const isGovernanceView = pathname.startsWith('/governance');
 	const isReviewView = pathname.startsWith('/review');
+	const isChatView = pathname.startsWith('/chat');
 	return {
 		isIdentitiesView,
 		isValidationView,
@@ -60,6 +63,7 @@ export function resolveRouteView(browserPathname: string): RouteView {
 		isGovernanceView,
 		isPipelineArea: isPipelineView || isQuestionsView || isVocabularyView || isTaxonomyView || isGovernanceView,
 		isReviewView,
+		isChatView,
 		canViewTriples: !isReviewView,
 		isCanvasView:
 			!isIdentitiesView &&
@@ -72,6 +76,7 @@ export function resolveRouteView(browserPathname: string): RouteView {
 			!isVocabularyView &&
 			!isTaxonomyView &&
 			!isGovernanceView &&
-			!isReviewView
+			!isReviewView &&
+			!isChatView
 	};
 }

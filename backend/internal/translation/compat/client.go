@@ -36,7 +36,7 @@ type chatMessage struct {
 }
 
 type chatCompletionsRequest struct {
-	Model       string        `json:"model"`
+	Model       string        `json:"model,omitempty"`
 	Messages    []chatMessage `json:"messages"`
 	Temperature float64       `json:"temperature"`
 	MaxTokens   int           `json:"max_tokens"`
@@ -81,7 +81,7 @@ func (c *Client) Translate(ctx context.Context, items []translation.Item, source
 		return nil, fmt.Errorf("compat: build request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.settings.BaseURL+"/chat/completions", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, translation.CompatChatCompletionsURL(c.settings.BaseURL), bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("compat: build request: %w", err)
 	}

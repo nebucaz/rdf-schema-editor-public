@@ -68,15 +68,33 @@ func LoadLLMSettings(getenv func(string) string) (LLMSettings, error) {
 type CompatSettings struct {
 	APIKey  string // TRANSLATION_COMPAT_API_KEY
 	BaseURL string // TRANSLATION_COMPAT_BASE_URL, required, must be https
-	Model   string // TRANSLATION_COMPAT_MODEL, required
+	// Model is TRANSLATION_COMPAT_MODEL: optional. Most providers need it in every request body,
+	// but some self-hosted/enterprise gateways resolve the model purely from the URL route and
+	// never look at a "model" field — for those, leave it unset and compat.Client omits the key
+	// entirely rather than sending an empty string.
+	Model string
 	// MaxTokens is TRANSLATION_COMPAT_MAX_TOKENS: optional, 0 means unset, in which case
 	// compat.Client falls back to translation.DefaultMaxTokens(len(items)).
 	MaxTokens int
 }
 
-// LoadCompatSettings reads TRANSLATION_COMPAT_API_KEY, TRANSLATION_COMPAT_BASE_URL and
-// TRANSLATION_COMPAT_MODEL, all required, refusing startup with a clear error naming whichever is
-// missing. TRANSLATION_COMPAT_BASE_URL must be https, same guard as TRANSLATION_DEEPL_BASE_URL.
+// CompatChatCompletionsURL builds the Chat Completions endpoint from a compat provider's
+// configured base URL. Most providers document their base URL as the API root (e.g.
+// https://api.openai.com/v1) and the endpoint is formed by appending /chat/completions. Some
+// self-hosted/enterprise gateways instead document their full completions endpoint — baseURL
+// already ending in /chat/completions is used as-is so the two are never combined into
+// .../chat/completions/chat/completions (which 404s).
+func CompatChatCompletionsURL(baseURL string) string {
+	if strings.HasSuffix(baseURL, "/chat/completions") {
+		return baseURL
+	}
+	return baseURL + "/chat/completions"
+}
+
+// LoadCompatSettings reads TRANSLATION_COMPAT_API_KEY and TRANSLATION_COMPAT_BASE_URL, both
+// required, refusing startup with a clear error naming whichever is missing.
+// TRANSLATION_COMPAT_BASE_URL must be https, same guard as TRANSLATION_DEEPL_BASE_URL.
+// TRANSLATION_COMPAT_MODEL is optional (see CompatSettings.Model).
 // TRANSLATION_COMPAT_MAX_TOKENS is optional; when set it must be a positive integer, same
 // validation shape as TRANSLATION_BULK_CAP.
 func LoadCompatSettings(getenv func(string) string) (CompatSettings, error) {
@@ -92,9 +110,6 @@ func LoadCompatSettings(getenv func(string) string) (CompatSettings, error) {
 		return CompatSettings{}, fmt.Errorf("TRANSLATION_COMPAT_BASE_URL must be an https URL")
 	}
 	model := strings.TrimSpace(getenv("TRANSLATION_COMPAT_MODEL"))
-	if model == "" {
-		return CompatSettings{}, fmt.Errorf("TRANSLATION_PROVIDER=%s requires TRANSLATION_COMPAT_MODEL", ProviderCompat)
-	}
 	var maxTokens int
 	if v := strings.TrimSpace(getenv("TRANSLATION_COMPAT_MAX_TOKENS")); v != "" {
 		n, err := strconv.Atoi(v)

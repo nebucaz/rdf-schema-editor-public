@@ -42,8 +42,8 @@ func TestConfigHandler_Get(t *testing.T) {
 			if body["devLoginEnabled"] != tc.devLogin {
 				t.Errorf("devLoginEnabled = %v, want %v", body["devLoginEnabled"], tc.devLogin)
 			}
-			if len(body) != 5 {
-				t.Errorf("body = %v, want exactly five fields (no secrets)", body)
+			if len(body) != 6 {
+				t.Errorf("body = %v, want exactly six fields (no secrets)", body)
 			}
 		})
 	}
@@ -127,5 +127,26 @@ func TestConfigHandler_TranslationExposesOnlyTheEnabledFlag(t *testing.T) {
 	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
 	if !strings.Contains(off.Body.String(), `"translation":{"enabled":false}`) {
 		t.Errorf("translation should read as off by default: %s", off.Body.String())
+	}
+}
+
+func TestConfigHandler_AssistantExposesOnlyTheEnabledFlag(t *testing.T) {
+	w := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).WithAssistant(AssistantPublic{Enabled: true}).
+		Get(w, httptest.NewRequest(http.MethodGet, "/config", nil))
+	var body struct {
+		Assistant map[string]any `json:"assistant"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Assistant) != 1 || body.Assistant["enabled"] != true {
+		t.Errorf("assistant = %v, want exactly {enabled: true}", body.Assistant)
+	}
+
+	off := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
+	if !strings.Contains(off.Body.String(), `"assistant":{"enabled":false}`) {
+		t.Errorf("assistant should read as off by default: %s", off.Body.String())
 	}
 }

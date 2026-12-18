@@ -59,7 +59,7 @@ The sync never writes SKOS concepts (`skos:Concept`, `skos:inScheme`) or anythin
 | Route | Service JWT | Signed-in user | Notes |
 |-------|:-----------:|:--------------:|-------|
 | `GET /health` | – | – | liveness |
-| `GET /config` | – | – | `{defaultNamespaceBaseIri, devLoginEnabled, issueTracker: {name, enabled}, translation: {enabled}}` |
+| `GET /config` | – | – | `{defaultNamespaceBaseIri, devLoginEnabled, issueTracker: {name, enabled}, translation: {enabled}, assistant: {enabled}}` |
 | `GET /me` | – | – | `{user}` or `{user: null}`; also remembers a verified user for the assignee list |
 | `POST /auth/dev-login`, `POST /auth/logout` | – | – | only when `DEV_LOGIN_ENABLED=true` |
 | `POST /sparql`, `POST /sparql/update` | ✔ | ✔ | GraphDB passthrough |
@@ -75,6 +75,7 @@ The sync never writes SKOS concepts (`skos:Concept`, `skos:inScheme`) or anythin
 | `GET /sources/{source}/discover`, `GET …/raw/{kind}`, `POST …/sync` | ✔ | – | sync worker and `importctl` have no user |
 | `GET /glossary/schemes`, `GET /glossary/concepts`, `GET /glossary/concepts/{id}` | ✔ | – | read-only glossary for other tools (catalog, BI, RAG); JSON or Turtle; a cookie alone is refused |
 | `POST /translation/translate` | ✔ | ✔ | batched machine translation (`{sourceLang, targetLang, items}` -> `{items}`); `404` unless `TRANSLATION_PROVIDER` is set; more than `TRANSLATION_BULK_CAP` items is `400` |
+| `POST /assistant/chat` | ✔ | ✔ | Graph Assistant chat (`{context, messages}` -> `{message: {role, content}}`); `404` unless `TRANSLATION_PROVIDER` is `llm` or `compat` (no separate env var — see "Enabling Translation" below) |
 
 "Signed-in user" = a verified `Oglala` cookie (`handler.RequireUser`, otherwise JSON 401 `"Sign in required"`).
 
@@ -155,7 +156,8 @@ The SPARQL guards, query-model validation, short-link ids and annotation SPARQL 
 | `TRANSLATION_BULK_CAP` | `200` | most items one `POST /translation/translate` call may carry |
 | `TRANSLATION_DEEPL_API_KEY`, `TRANSLATION_DEEPL_BASE_URL` | – (required when `deepl`), DeepL's free-tier endpoint | DeepL provider credentials; point the base URL at `https://api.deepl.com` for a paid plan |
 | `TRANSLATION_LLM_API_KEY`, `TRANSLATION_LLM_MODEL` | – (required when `llm`), `claude-haiku-5-5` | Claude/Anthropic Messages API provider credentials and model |
-| `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` | – (all required, no default) | generic OpenAI-Chat-Completions-compatible provider credentials, endpoint and model id — works with OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server; no vendor is privileged with a default |
+| `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL` | – (both required, no default) | generic OpenAI-Chat-Completions-compatible provider credentials and endpoint — works with OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server; no vendor is privileged with a default. The client appends `/chat/completions` to `BASE_URL` unless it's already there (some gateways document their full completions endpoint as the base) |
+| `TRANSLATION_COMPAT_MODEL` | empty (omitted from the request body) | model id, provider-specific format — leave unset for a gateway that resolves the model purely from the URL route |
 | `TRANSLATION_COMPAT_MAX_TOKENS` | empty (batch-scaled formula: `1024 + 256 * item count`) | optional `max_tokens` sent on every `compat` request; set a positive integer to pin it instead of the formula — avoids silent truncation on self-hosted/enterprise gateways (vLLM, llama.cpp server, etc.) that reject or default it low |
 | `APP_ENV` | empty | `production` forbids the dev login |
 | `ALLOWED_ORIGINS` | empty | extra origins the CSRF guard accepts (comma-separated) |
@@ -201,7 +203,8 @@ unverified until `spec/service-now-ticket/RUNBOOK.md` has been run against a rea
 Off unless `TRANSLATION_PROVIDER` is set. Three concrete providers, chosen by that variable: `deepl` (dedicated
 machine-translation API, needs `TRANSLATION_DEEPL_API_KEY`), `llm` (the Claude/Anthropic Messages API, needs
 `TRANSLATION_LLM_API_KEY`), and `compat` — a generic provider for any service speaking the OpenAI Chat
-Completions wire format (`TRANSLATION_COMPAT_API_KEY`/`_BASE_URL`/`_MODEL`, all required with no default):
+Completions wire format (`TRANSLATION_COMPAT_API_KEY`/`_BASE_URL` required with no default; `_MODEL` optional,
+omitted from the request body when unset — some gateways resolve the model from the URL route instead):
 OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others —
 no vendor name is baked into the provider or its env vars. Every `compat` request also sends `max_tokens`
 (optional `TRANSLATION_COMPAT_MAX_TOKENS` to pin it, else the same batch-scaled formula `llm` uses), since many

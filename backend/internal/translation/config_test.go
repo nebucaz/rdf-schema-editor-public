@@ -100,14 +100,14 @@ func TestCompatProviderDispatchesToItsOwnSettings(t *testing.T) {
 	}
 }
 
-func TestCompatProviderRequiresEachOfItsThreeVars(t *testing.T) {
+func TestCompatProviderRequiresAPIKeyAndBaseURL(t *testing.T) {
 	full := map[string]string{
 		"TRANSLATION_PROVIDER":        "compat",
 		"TRANSLATION_COMPAT_API_KEY":  "k",
 		"TRANSLATION_COMPAT_BASE_URL": "https://example.com/v1",
 		"TRANSLATION_COMPAT_MODEL":    "m",
 	}
-	for _, missing := range []string{"TRANSLATION_COMPAT_API_KEY", "TRANSLATION_COMPAT_BASE_URL", "TRANSLATION_COMPAT_MODEL"} {
+	for _, missing := range []string{"TRANSLATION_COMPAT_API_KEY", "TRANSLATION_COMPAT_BASE_URL"} {
 		m := map[string]string{}
 		for k, v := range full {
 			if k != missing {
@@ -119,6 +119,33 @@ func TestCompatProviderRequiresEachOfItsThreeVars(t *testing.T) {
 		} else if !strings.Contains(err.Error(), missing) {
 			t.Errorf("missing %s: error = %q, want it to name the missing variable", missing, err.Error())
 		}
+	}
+}
+
+func TestCompatModelIsOptional(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":        "compat",
+		"TRANSLATION_COMPAT_API_KEY":  "k",
+		"TRANSLATION_COMPAT_BASE_URL": "https://example.com/v1",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v, want TRANSLATION_COMPAT_MODEL to be optional", err)
+	}
+	if s.Compat.Model != "" {
+		t.Errorf("Compat.Model = %q, want empty when TRANSLATION_COMPAT_MODEL is unset", s.Compat.Model)
+	}
+}
+
+func TestCompatChatCompletionsURLAppendsSuffixOnce(t *testing.T) {
+	if got := CompatChatCompletionsURL("https://api.openai.com/v1"); got != "https://api.openai.com/v1/chat/completions" {
+		t.Errorf("CompatChatCompletionsURL() = %q", got)
+	}
+}
+
+func TestCompatChatCompletionsURLDoesNotDoubleAnAlreadyFullEndpoint(t *testing.T) {
+	full := "https://xyz.com/model/v1/chat/completions"
+	if got := CompatChatCompletionsURL(full); got != full {
+		t.Errorf("CompatChatCompletionsURL() = %q, want %q unchanged", got, full)
 	}
 }
 

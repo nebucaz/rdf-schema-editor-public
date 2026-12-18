@@ -16,6 +16,7 @@ type ConfigHandler struct {
 	issueTrackerEnabled     bool
 	serviceNow              ServiceNowPublic
 	translation             TranslationPublic
+	assistant               AssistantPublic
 }
 
 // TranslationPublic is the part of the translation settings the UI may see: whether a provider is
@@ -27,6 +28,19 @@ type TranslationPublic struct {
 // WithTranslation sets the translation block of the reply; without it the feature reads as off.
 func (h *ConfigHandler) WithTranslation(p TranslationPublic) *ConfigHandler {
 	h.translation = p
+	return h
+}
+
+// AssistantPublic is the part of the Graph Assistant settings the UI may see: whether the chat
+// provider is configured at all (translation.Settings.Enabled() && Provider != ProviderDeepL). No
+// provider name, no key — just enough for the UI to gray itself out.
+type AssistantPublic struct {
+	Enabled bool `json:"enabled"`
+}
+
+// WithAssistant sets the assistant block of the reply; without it the feature reads as off.
+func (h *ConfigHandler) WithAssistant(p AssistantPublic) *ConfigHandler {
+	h.assistant = p
 	return h
 }
 
@@ -56,7 +70,8 @@ func NewConfigHandler(cfg config.Config) *ConfigHandler {
 }
 
 // Get replies `{"defaultNamespaceBaseIri", "devLoginEnabled", "issueTracker": {"name", "enabled"},
-// "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"}}`. The tracker URL template itself is never exposed.
+// "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"}, "translation": {"enabled"},
+// "assistant": {"enabled"}}`. The tracker URL template itself is never exposed.
 func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -65,5 +80,6 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"issueTracker":            map[string]any{"name": h.issueTrackerName, "enabled": h.issueTrackerEnabled},
 		"serviceNow":              h.serviceNow,
 		"translation":             h.translation,
+		"assistant":               h.assistant,
 	})
 }

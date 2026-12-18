@@ -19,7 +19,8 @@ describe('AppNav under a base path', () => {
 			'/path/workbench',
 			'/path/validation',
 			'/path/issues',
-			'/path/pipeline'
+			'/path/pipeline',
+			'/path/chat'
 		]);
 		const current = links.filter((a) => a.getAttribute('aria-current') === 'page');
 		expect(current.map((a) => a.textContent?.trim())).toEqual(['Report']);

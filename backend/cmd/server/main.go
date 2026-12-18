@@ -18,6 +18,9 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/annotations"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/assistant"
+	assistantcompat "github.com/nebucaz/rdf-schema-editor/backend/internal/assistant/compat"
+	assistantllm "github.com/nebucaz/rdf-schema-editor/backend/internal/assistant/llm"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/backstage"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/changelog"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/config"
@@ -78,6 +81,22 @@ func main() {
 		}
 	}
 
+	// The Graph Assistant chat feature reuses translationSettings as-is (plan.md's ADR: same API
+	// key, same model, same base URL as Translate) and is enabled whenever a chat-capable provider
+	// is configured — DeepL has no chat completions API, so it never enables Chat.
+	var assistantHandler *handler.AssistantHandler
+	if translationSettings.Enabled() && translationSettings.Provider != translation.ProviderDeepL {
+		var assistantProvider assistant.Provider
+		switch translationSettings.Provider {
+		case translation.ProviderLLM:
+			assistantProvider = assistantllm.NewClient(translationSettings.LLM, nil)
+		case translation.ProviderCompat:
+			assistantProvider = assistantcompat.NewClient(translationSettings.Compat, nil)
+		}
+		assistantHandler = handler.NewAssistantHandler(assistantProvider)
+		log.Printf("assistant chat provider configured (%s)", translationSettings.Provider)
+	}
+
 	healthHandler := &handler.HealthHandler{}
 	sparqlHandler := handler.NewSparqlHandler(cfg)
 
@@ -125,7 +144,7 @@ func main() {
 	meHandler := handler.MeHandler{Users: issues.NewDirectory(issueStore)}
 	glossaryHandler := handler.NewGlossaryHandler(glossary.New(gdbClient, cfg.DefaultNamespaceBaseIRI(), cfg.SchemaNamespace))
 
-	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler, translationHandler)
+	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler, translationHandler, assistantHandler)
 
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -168,7 +187,7 @@ func main() {
 // healthcheck can't attach a header, and the route discloses nothing sensitive), every other route except
 // the session routes below requires a validly-signed, unexpired bearer JWT (STORY-002) verified against cfg.AuthJWTSecret.
 // Extracted from main() so it's testable without starting a real listener.
-func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler, translationHandler *handler.TranslateHandler) chi.Router {
+func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler, translationHandler *handler.TranslateHandler, assistantHandler *handler.AssistantHandler) chi.Router {
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
@@ -183,7 +202,7 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 		r.Use(handler.CSRFGuard(cfg.AllowedOrigins))
 		r.Use(handler.UserIdentity(cfg.UserJWTSecret))
 		r.Get("/me", meHandler.Get)
-		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).WithTranslation(handler.TranslationPublic{Enabled: translationHandler != nil}).Get)
+		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).WithTranslation(handler.TranslationPublic{Enabled: translationHandler != nil}).WithAssistant(handler.AssistantPublic{Enabled: assistantHandler != nil}).Get)
 		if cfg.DevLoginEnabled {
 			devLogin := handler.NewDevLoginHandler(cfg.UserJWTSecret, cfg.CookieSecure)
 			r.Post("/auth/dev-login", devLogin.Login)
@@ -230,6 +249,11 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 			// Only registered when translation.Settings.Enabled() (main.go): absent, not 503, when off.
 			if translationHandler != nil {
 				r.Post("/translation/translate", translationHandler.Translate)
+			}
+			// Only registered when translationSettings.Enabled() && Provider != ProviderDeepL
+			// (main.go): absent, not 503, when off.
+			if assistantHandler != nil {
+				r.Post("/assistant/chat", assistantHandler.Chat)
 			}
 		})
 	})

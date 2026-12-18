@@ -16,6 +16,7 @@ describe('resolveRouteView', () => {
 			isGovernanceView: false,
 			isPipelineArea: false,
 			isReviewView: false,
+			isChatView: false,
 			canViewTriples: true,
 			isCanvasView: true
 		});
@@ -110,6 +111,17 @@ describe('resolveRouteView /issues (validation-issues-tracker STORY-388)', () =>
 	});
 });
 
+describe('resolveRouteView /chat (graph-assistant STORY-007)', () => {
+	it('flags /chat and nested paths as its own view, not the canvas', () => {
+		for (const p of ['/chat', '/chat/anything']) {
+			const v = resolveRouteView(p);
+			expect(v.isChatView).toBe(true);
+			expect(v.isCanvasView).toBe(false);
+		}
+		expect(resolveRouteView('/').isChatView).toBe(false);
+	});
+});
+
 describe('resolveRouteView canViewTriples (triples-tabs STORY-603)', () => {
 	it.each([
 		['/', true],
@@ -123,6 +135,7 @@ describe('resolveRouteView canViewTriples (triples-tabs STORY-603)', () => {
 		['/vocabulary', true],
 		['/taxonomy', true],
 		['/governance', true],
+		['/chat', true],
 		['/review/glossary', false],
 		['/review/scheme', false]
 	])('%s → %s', (path, visible) => {

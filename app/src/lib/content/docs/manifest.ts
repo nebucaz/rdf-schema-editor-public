@@ -214,6 +214,13 @@ const sectionMetas: DocSectionMeta[] = [
 		order: 120,
 		file: 'query-workbench.md'
 	},
+	{
+		id: 'chat-assistant',
+		title: 'Chat Assistant',
+		category: 'Panels & Views',
+		order: 130,
+		file: 'chat-assistant.md'
+	},
 	// Ontology Pipeline. Reading order by `order`: 10 quick start, 20 pipeline guide, 30 governance sheet, 40 worked
 	// example, 50-100 the six stage guides (vocabulary, metadata, taxonomy, thesaurus, ontology, knowledge graph),
 	// then the reference pages from 110. Section ids never change, so cross-links keep working.
