@@ -15,10 +15,8 @@ import (
 )
 
 const (
-	defaultBaseURL        = "https://api.anthropic.com"
-	anthropicVersion      = "2023-06-01"
-	baseMaxTokens         = 1024
-	perItemMaxTokenBudget = 256
+	defaultBaseURL   = "https://api.anthropic.com"
+	anthropicVersion = "2023-06-01"
 )
 
 // APIError is a non-2xx Anthropic Messages API response, carrying only the status code.
@@ -71,7 +69,7 @@ func NewClient(settings translation.LLMSettings, httpClient *http.Client) *Clien
 func (c *Client) Translate(ctx context.Context, items []translation.Item, sourceLang, targetLang string) ([]translation.Item, error) {
 	body := messagesRequest{
 		Model:     c.settings.Model,
-		MaxTokens: baseMaxTokens + perItemMaxTokenBudget*len(items),
+		MaxTokens: translation.DefaultMaxTokens(len(items)),
 		Messages:  []message{{Role: "user", Content: translation.BuildChatPrompt(items, sourceLang, targetLang)}},
 	}
 	raw, err := json.Marshal(body)

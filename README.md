@@ -278,7 +278,7 @@ Three concrete providers, chosen by `TRANSLATION_PROVIDER`:
 |---|---|---|
 | `deepl` | `TRANSLATION_DEEPL_API_KEY` | dedicated machine-translation API; `TRANSLATION_DEEPL_BASE_URL` defaults to the free-tier endpoint — point it at `https://api.deepl.com` for a paid plan |
 | `llm` | `TRANSLATION_LLM_API_KEY` | the Claude/Anthropic Messages API; `TRANSLATION_LLM_MODEL` defaults to a small/cheap model suitable for short-text batch translation |
-| `compat` | `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` (all required, no default) | generic provider for any service speaking the OpenAI Chat Completions wire format — OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others |
+| `compat` | `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` (all required, no default) | generic provider for any service speaking the OpenAI Chat Completions wire format — OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others. Optional `TRANSLATION_COMPAT_MAX_TOKENS` pins the response's `max_tokens`; unset, it defaults to a batch-scaled formula (`1024 + 256 * item count`) — pin it when running against a self-hosted/enterprise gateway (vLLM, llama.cpp server, etc.) that rejects the request or truncates the response without it |
 
 Configure it in `backend/.env` (every variable is commented in `backend/.env.example`); `TRANSLATION_BULK_CAP`
 (default 200) bounds how many fields one "Translate scheme" pass can send in a single call. The browser never
@@ -292,14 +292,24 @@ Documentation panel's "Vocabulary" page.
 1. Leave `TRANSLATION_PROVIDER` unset and start the backend (`go run ./cmd/server`, from `backend/`). Confirm
    `GET /config` (`http://localhost:5173/api/config` under `bun run dev`) reports `"translation":{"enabled":false}`,
    and that **Translate**/**Translate scheme** on the Vocabulary page are visible but disabled.
-2. Run the automated tests, which exercise both providers against fake HTTP servers and need no real API key:
-   `go test ./...` from `backend/` (`internal/translation/deepl`, `internal/translation/llm`) and `bun run test`
-   from `app/` (`services/translation.spec.ts`, `services/translate-concept.spec.ts`, `services/bulk-translate.spec.ts`).
+2. Run the automated tests, which exercise all three providers against fake HTTP servers and need no real API
+   key: `go test ./...` from `backend/` (`internal/translation/deepl`, `internal/translation/llm`,
+   `internal/translation/compat`) and `bun run test` from `app/` (`services/translation.spec.ts`,
+   `services/translate-concept.spec.ts`, `services/bulk-translate.spec.ts`).
 3. Set `TRANSLATION_PROVIDER=deepl` (or `llm`) and the matching API key in `backend/.env`, restart the backend,
    and confirm `GET /config` now reports `"translation":{"enabled":true}` and the two actions are enabled.
-4. For a full check against the real DeepL/Claude APIs — translating an actual concept, accepting a suggestion,
-   bulk-translating a scheme — follow the human runbook `spec/auto-translate-voc/RUNBOOK.md` (STORY-677), which
-   also covers switching providers and the disabled state above.
+4. **Pointing `compat` at a local/self-hosted model** (vLLM, llama.cpp server, text-generation-webui, LM Studio,
+   or any other OpenAI-Chat-Completions-compatible gateway): set `TRANSLATION_PROVIDER=compat`,
+   `TRANSLATION_COMPAT_API_KEY` (any non-empty value if your gateway doesn't check it),
+   `TRANSLATION_COMPAT_BASE_URL` to the gateway's `/v1`-style base (must be `https://` — put a local `http://`
+   server behind your own TLS-terminating proxy), and `TRANSLATION_COMPAT_MODEL` to the model id your gateway
+   expects. Leave `TRANSLATION_COMPAT_MAX_TOKENS` unset first — the backend then sizes `max_tokens` to the batch
+   automatically — and only set it to a specific positive integer if your gateway still rejects requests or
+   truncates responses (some self-hosted servers default `max_tokens` very low or require it to fit a known
+   context window). Restart the backend and confirm `GET /config` reports `"translation":{"enabled":true}`.
+5. For a full check against the real DeepL/Claude/compat APIs — translating an actual concept, accepting a
+   suggestion, bulk-translating a scheme — follow the human runbook `spec/auto-translate-voc/RUNBOOK.md`
+   (STORY-677), which also covers switching providers and the disabled state above.
 
 ## App version
 

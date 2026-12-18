@@ -144,6 +144,54 @@ func TestCompatProviderNoDefaultBaseURLOrModel(t *testing.T) {
 	}
 }
 
+func TestCompatMaxTokensUnsetLeavesItZero(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":        "compat",
+		"TRANSLATION_COMPAT_API_KEY":  "k",
+		"TRANSLATION_COMPAT_BASE_URL": "https://example.com/v1",
+		"TRANSLATION_COMPAT_MODEL":    "m",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if s.Compat.MaxTokens != 0 {
+		t.Errorf("MaxTokens = %d, want 0 (unset)", s.Compat.MaxTokens)
+	}
+}
+
+func TestCompatMaxTokensValidPositiveIntegerIsSet(t *testing.T) {
+	s, err := LoadSettings(env(map[string]string{
+		"TRANSLATION_PROVIDER":          "compat",
+		"TRANSLATION_COMPAT_API_KEY":    "k",
+		"TRANSLATION_COMPAT_BASE_URL":   "https://example.com/v1",
+		"TRANSLATION_COMPAT_MODEL":      "m",
+		"TRANSLATION_COMPAT_MAX_TOKENS": "2048",
+	}))
+	if err != nil {
+		t.Fatalf("LoadSettings error = %v", err)
+	}
+	if s.Compat.MaxTokens != 2048 {
+		t.Errorf("MaxTokens = %d, want 2048", s.Compat.MaxTokens)
+	}
+}
+
+func TestCompatMaxTokensRejectsNonPositiveOrNonNumeric(t *testing.T) {
+	for _, bad := range []string{"0", "-5", "not-a-number"} {
+		_, err := LoadSettings(env(map[string]string{
+			"TRANSLATION_PROVIDER":          "compat",
+			"TRANSLATION_COMPAT_API_KEY":    "k",
+			"TRANSLATION_COMPAT_BASE_URL":   "https://example.com/v1",
+			"TRANSLATION_COMPAT_MODEL":      "m",
+			"TRANSLATION_COMPAT_MAX_TOKENS": bad,
+		}))
+		if err == nil {
+			t.Errorf("TRANSLATION_COMPAT_MAX_TOKENS=%q: want a startup error", bad)
+		} else if !strings.Contains(err.Error(), "TRANSLATION_COMPAT_MAX_TOKENS") {
+			t.Errorf("TRANSLATION_COMPAT_MAX_TOKENS=%q: error = %q, want it to name the variable", bad, err.Error())
+		}
+	}
+}
+
 func TestBulkCapDefaultsAndValidates(t *testing.T) {
 	base := map[string]string{"TRANSLATION_PROVIDER": "deepl", "TRANSLATION_DEEPL_API_KEY": "k"}
 

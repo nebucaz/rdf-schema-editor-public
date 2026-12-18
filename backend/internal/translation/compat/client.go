@@ -33,6 +33,7 @@ type chatCompletionsRequest struct {
 	Model       string        `json:"model"`
 	Messages    []chatMessage `json:"messages"`
 	Temperature float64       `json:"temperature"`
+	MaxTokens   int           `json:"max_tokens"`
 }
 
 type chatCompletionsResponse struct {
@@ -59,10 +60,15 @@ func NewClient(settings translation.CompatSettings, httpClient *http.Client) *Cl
 // Translate implements translation.Provider: one Chat Completions request per call, instructing the
 // model to return only a JSON array of translated strings in the same order as the input.
 func (c *Client) Translate(ctx context.Context, items []translation.Item, sourceLang, targetLang string) ([]translation.Item, error) {
+	maxTokens := c.settings.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = translation.DefaultMaxTokens(len(items))
+	}
 	body := chatCompletionsRequest{
 		Model:       c.settings.Model,
 		Messages:    []chatMessage{{Role: "user", Content: translation.BuildChatPrompt(items, sourceLang, targetLang)}},
 		Temperature: 0,
+		MaxTokens:   maxTokens,
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

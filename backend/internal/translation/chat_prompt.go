@@ -23,6 +23,19 @@ func BuildChatPrompt(items []Item, sourceLang, targetLang string) string {
 	return b.String()
 }
 
+const (
+	baseMaxTokens         = 1024
+	perItemMaxTokenBudget = 256
+)
+
+// DefaultMaxTokens sizes a chat-completions response budget to the batch: a fixed base plus a
+// per-item allowance. Shared by every chat-completions-shaped provider (llm, compat) so their
+// response-size behavior can't drift apart the way BuildChatPrompt/ParseChatTranslations already
+// keep prompt and parsing behavior from drifting.
+func DefaultMaxTokens(itemCount int) int {
+	return baseMaxTokens + perItemMaxTokenBudget*itemCount
+}
+
 // ParseChatTranslations strips a markdown code fence around a chat model's response (models
 // instructed to return bare JSON sometimes wrap it in ```json ... ``` anyway), unmarshals it as a
 // JSON array of strings, and checks its length matches items before building the output batch.

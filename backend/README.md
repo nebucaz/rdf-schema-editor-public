@@ -156,6 +156,7 @@ The SPARQL guards, query-model validation, short-link ids and annotation SPARQL 
 | `TRANSLATION_DEEPL_API_KEY`, `TRANSLATION_DEEPL_BASE_URL` | – (required when `deepl`), DeepL's free-tier endpoint | DeepL provider credentials; point the base URL at `https://api.deepl.com` for a paid plan |
 | `TRANSLATION_LLM_API_KEY`, `TRANSLATION_LLM_MODEL` | – (required when `llm`), `claude-haiku-5-5` | Claude/Anthropic Messages API provider credentials and model |
 | `TRANSLATION_COMPAT_API_KEY`, `TRANSLATION_COMPAT_BASE_URL`, `TRANSLATION_COMPAT_MODEL` | – (all required, no default) | generic OpenAI-Chat-Completions-compatible provider credentials, endpoint and model id — works with OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server; no vendor is privileged with a default |
+| `TRANSLATION_COMPAT_MAX_TOKENS` | empty (batch-scaled formula: `1024 + 256 * item count`) | optional `max_tokens` sent on every `compat` request; set a positive integer to pin it instead of the formula — avoids silent truncation on self-hosted/enterprise gateways (vLLM, llama.cpp server, etc.) that reject or default it low |
 | `APP_ENV` | empty | `production` forbids the dev login |
 | `ALLOWED_ORIGINS` | empty | extra origins the CSRF guard accepts (comma-separated) |
 
@@ -202,7 +203,10 @@ machine-translation API, needs `TRANSLATION_DEEPL_API_KEY`), `llm` (the Claude/A
 `TRANSLATION_LLM_API_KEY`), and `compat` — a generic provider for any service speaking the OpenAI Chat
 Completions wire format (`TRANSLATION_COMPAT_API_KEY`/`_BASE_URL`/`_MODEL`, all required with no default):
 OpenAI, OpenRouter, Groq, Together, Azure OpenAI, or a self-hosted vLLM/Ollama/LM Studio server, among others —
-no vendor name is baked into the provider or its env vars. The browser never calls a provider or sees a key — `GET /config` reports only
+no vendor name is baked into the provider or its env vars. Every `compat` request also sends `max_tokens`
+(optional `TRANSLATION_COMPAT_MAX_TOKENS` to pin it, else the same batch-scaled formula `llm` uses), since many
+self-hosted/enterprise OpenAI-compatible servers reject the request or default `max_tokens` unhelpfully low when
+it's absent, which would silently truncate the translated-JSON-array response. The browser never calls a provider or sees a key — `GET /config` reports only
 `translation: {enabled}`, and the frontend grays the Translate action out when it reads `false`. `POST
 /translation/translate` takes one batch (`{sourceLang, targetLang, items: [{id, text}]}`) bounded by
 `TRANSLATION_BULK_CAP`, used by both the single-concept and the bulk "Translate scheme" UI; it needs the service

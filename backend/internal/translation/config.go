@@ -69,11 +69,16 @@ type CompatSettings struct {
 	APIKey  string // TRANSLATION_COMPAT_API_KEY
 	BaseURL string // TRANSLATION_COMPAT_BASE_URL, required, must be https
 	Model   string // TRANSLATION_COMPAT_MODEL, required
+	// MaxTokens is TRANSLATION_COMPAT_MAX_TOKENS: optional, 0 means unset, in which case
+	// compat.Client falls back to translation.DefaultMaxTokens(len(items)).
+	MaxTokens int
 }
 
 // LoadCompatSettings reads TRANSLATION_COMPAT_API_KEY, TRANSLATION_COMPAT_BASE_URL and
 // TRANSLATION_COMPAT_MODEL, all required, refusing startup with a clear error naming whichever is
 // missing. TRANSLATION_COMPAT_BASE_URL must be https, same guard as TRANSLATION_DEEPL_BASE_URL.
+// TRANSLATION_COMPAT_MAX_TOKENS is optional; when set it must be a positive integer, same
+// validation shape as TRANSLATION_BULK_CAP.
 func LoadCompatSettings(getenv func(string) string) (CompatSettings, error) {
 	key := strings.TrimSpace(getenv("TRANSLATION_COMPAT_API_KEY"))
 	if key == "" {
@@ -90,7 +95,15 @@ func LoadCompatSettings(getenv func(string) string) (CompatSettings, error) {
 	if model == "" {
 		return CompatSettings{}, fmt.Errorf("TRANSLATION_PROVIDER=%s requires TRANSLATION_COMPAT_MODEL", ProviderCompat)
 	}
-	return CompatSettings{APIKey: key, BaseURL: base, Model: model}, nil
+	var maxTokens int
+	if v := strings.TrimSpace(getenv("TRANSLATION_COMPAT_MAX_TOKENS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return CompatSettings{}, fmt.Errorf("TRANSLATION_COMPAT_MAX_TOKENS must be a positive number")
+		}
+		maxTokens = n
+	}
+	return CompatSettings{APIKey: key, BaseURL: base, Model: model, MaxTokens: maxTokens}, nil
 }
 
 // Settings is everything the translation feature needs. The zero value, and any value with an empty

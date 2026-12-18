@@ -60,6 +60,42 @@ func TestTranslateSendsOneRequestAndParsesTheJSONArray(t *testing.T) {
 	}
 }
 
+func TestMaxTokensDefaultsToTheSharedFormulaWhenUnset(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`["a", "b"]`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m"}, nil)
+	items := []translation.Item{{ID: "1", Text: "x"}, {ID: "2", Text: "y"}}
+	if _, err := c.Translate(context.Background(), items, "en", "de"); err != nil {
+		t.Fatalf("Translate error = %v", err)
+	}
+	want := float64(translation.DefaultMaxTokens(len(items)))
+	if gotBody["max_tokens"] != want {
+		t.Errorf("max_tokens = %v, want %v (DefaultMaxTokens(%d))", gotBody["max_tokens"], want, len(items))
+	}
+}
+
+func TestMaxTokensUsesTheConfiguredOverrideRegardlessOfItemCount(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(chatCompletionsResponseBody(`["a"]`)))
+	}))
+	defer server.Close()
+
+	c := NewClient(translation.CompatSettings{APIKey: "k", BaseURL: server.URL, Model: "m", MaxTokens: 500}, nil)
+	if _, err := c.Translate(context.Background(), []translation.Item{{ID: "1", Text: "x"}}, "en", "de"); err != nil {
+		t.Fatalf("Translate error = %v", err)
+	}
+	if gotBody["max_tokens"] != float64(500) {
+		t.Errorf("max_tokens = %v, want the configured override 500", gotBody["max_tokens"])
+	}
+}
+
 func TestRequestShapeIsCorrectWhateverTheBaseURL(t *testing.T) {
 	cases := []struct {
 		name    string
