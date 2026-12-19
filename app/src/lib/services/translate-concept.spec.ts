@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conceptDraftOf, primaryEntry, sourceEntry, withTranslatedField } from './translate-concept';
+import { conceptDraftOf, primaryEntry, sourceEntry, withAiAssistedDefinition, withTranslatedField } from './translate-concept';
 import type { Concept } from './skos-concept';
 
 const concept = (over: Partial<Concept> = {}): Concept => ({
@@ -63,6 +63,27 @@ describe('withTranslatedField (STORY-671)', () => {
 	it('leaves the other field and every non-language-specific field untouched', () => {
 		const draft = withTranslatedField(concept(), 'prefLabel', 'de', 'Kunde');
 		expect(draft.definitions).toEqual([{ text: 'A party that buys goods.', lang: 'en' }]);
+		expect(draft.schemeIri).toBe('urn:s:1');
+	});
+});
+
+describe('withAiAssistedDefinition (ai-writer STORY-009)', () => {
+	it('adds the definition at a language the concept does not have yet', () => {
+		const draft = withAiAssistedDefinition(concept(), 'de', 'Eine Partei, die Waren kauft.');
+		expect(draft.definitions).toEqual([
+			{ text: 'A party that buys goods.', lang: 'en' },
+			{ text: 'Eine Partei, die Waren kauft.', lang: 'de' }
+		]);
+	});
+
+	it('replaces, never duplicates, an existing definition at that language', () => {
+		const draft = withAiAssistedDefinition(concept(), 'en', 'A party that purchases goods or services.');
+		expect(draft.definitions).toEqual([{ text: 'A party that purchases goods or services.', lang: 'en' }]);
+	});
+
+	it('leaves every other field untouched', () => {
+		const draft = withAiAssistedDefinition(concept(), 'de', 'Eine Partei.');
+		expect(draft.prefLabels).toEqual([{ text: 'Customer', lang: 'en' }]);
 		expect(draft.schemeIri).toBe('urn:s:1');
 	});
 });

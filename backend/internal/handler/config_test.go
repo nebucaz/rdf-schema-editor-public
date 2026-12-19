@@ -42,8 +42,8 @@ func TestConfigHandler_Get(t *testing.T) {
 			if body["devLoginEnabled"] != tc.devLogin {
 				t.Errorf("devLoginEnabled = %v, want %v", body["devLoginEnabled"], tc.devLogin)
 			}
-			if len(body) != 6 {
-				t.Errorf("body = %v, want exactly six fields (no secrets)", body)
+			if len(body) != 7 {
+				t.Errorf("body = %v, want exactly seven fields (no secrets)", body)
 			}
 		})
 	}
@@ -148,5 +148,26 @@ func TestConfigHandler_AssistantExposesOnlyTheEnabledFlag(t *testing.T) {
 	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
 	if !strings.Contains(off.Body.String(), `"assistant":{"enabled":false}`) {
 		t.Errorf("assistant should read as off by default: %s", off.Body.String())
+	}
+}
+
+func TestConfigHandler_ConceptWriterExposesOnlyTheEnabledFlag(t *testing.T) {
+	w := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).WithConceptWriter(ConceptWriterPublic{Enabled: true}).
+		Get(w, httptest.NewRequest(http.MethodGet, "/config", nil))
+	var body struct {
+		ConceptWriter map[string]any `json:"conceptWriter"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.ConceptWriter) != 1 || body.ConceptWriter["enabled"] != true {
+		t.Errorf("conceptWriter = %v, want exactly {enabled: true}", body.ConceptWriter)
+	}
+
+	off := httptest.NewRecorder()
+	NewConfigHandler(config.Config{}).Get(off, httptest.NewRequest(http.MethodGet, "/config", nil))
+	if !strings.Contains(off.Body.String(), `"conceptWriter":{"enabled":false}`) {
+		t.Errorf("conceptWriter should read as off by default: %s", off.Body.String())
 	}
 }

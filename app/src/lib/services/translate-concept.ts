@@ -36,6 +36,12 @@ export function withTranslatedField(concept: Concept, field: TranslatableField, 
 	return { ...draft, [key]: [...kept, { text, lang }] };
 }
 
+/** `withTranslatedField`'s shape (ai-writer STORY-009), fixed to the `definition` field — what
+ *  applying one of the AI concept writer's alternatives merges before saving. */
+export function withAiAssistedDefinition(concept: Concept, lang: string, text: string): ConceptDraft {
+	return withTranslatedField(concept, 'definition', lang, text);
+}
+
 /** The first non-empty `(text, lang)` pair in `values`, or `undefined` when every one is empty. */
 export function primaryEntry(values: LangText[]): LangText | undefined {
 	return values.find((v) => v.text.trim() !== '');

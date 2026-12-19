@@ -397,6 +397,14 @@ export const TRANSLATION_FIELD_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationFi
 export const TRANSLATION_LANG_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationLang`;
 export const TRANSLATION_PROVIDER_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationProvider`;
 export const TRANSLATION_AT_PREDICATE_IRI = `${SCHEMA_NAMESPACE}translationAt`;
+/** AI-assist provenance (ai-writer STORY-005): a blank node per AI-composed `(field, lang)` hanging
+ *  off the concept, in the concept's own vocab graph — a parallel, distinct kind from
+ *  `TRANSLATION_*` above, since the content was composed, not translated. */
+export const AI_ASSIST_PREDICATE_IRI = `${SCHEMA_NAMESPACE}aiAssist`;
+export const AI_ASSIST_FIELD_PREDICATE_IRI = `${SCHEMA_NAMESPACE}aiAssistField`;
+export const AI_ASSIST_LANG_PREDICATE_IRI = `${SCHEMA_NAMESPACE}aiAssistLang`;
+export const AI_ASSIST_PROVIDER_PREDICATE_IRI = `${SCHEMA_NAMESPACE}aiAssistProvider`;
+export const AI_ASSIST_AT_PREDICATE_IRI = `${SCHEMA_NAMESPACE}aiAssistAt`;
 
 /** e.g. "Bank" + "finance" -> `<core>/vocab#BankFinance`; minted once from the preferred label, never rewritten. */
 export function conceptIri(label: string, disambiguation: string, coreBaseIri: string): string {

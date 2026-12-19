@@ -24,6 +24,9 @@ import (
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/backstage"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/changelog"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/config"
+	"github.com/nebucaz/rdf-schema-editor/backend/internal/conceptwriter"
+	conceptwritercompat "github.com/nebucaz/rdf-schema-editor/backend/internal/conceptwriter/compat"
+	conceptwriterllm "github.com/nebucaz/rdf-schema-editor/backend/internal/conceptwriter/llm"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/glossary"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/graphdb"
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/handler"
@@ -97,6 +100,21 @@ func main() {
 		log.Printf("assistant chat provider configured (%s)", translationSettings.Provider)
 	}
 
+	// The AI-assisted concept definitions feature (spec/ai-writer) reuses translationSettings as-is,
+	// same formula and same reasoning as the Graph Assistant above.
+	var conceptWriterHandler *handler.ConceptWriterHandler
+	if translationSettings.Enabled() && translationSettings.Provider != translation.ProviderDeepL {
+		var conceptWriterProvider conceptwriter.Provider
+		switch translationSettings.Provider {
+		case translation.ProviderLLM:
+			conceptWriterProvider = conceptwriterllm.NewClient(translationSettings.LLM, nil)
+		case translation.ProviderCompat:
+			conceptWriterProvider = conceptwritercompat.NewClient(translationSettings.Compat, nil)
+		}
+		conceptWriterHandler = handler.NewConceptWriterHandler(conceptWriterProvider)
+		log.Printf("concept writer provider configured (%s)", translationSettings.Provider)
+	}
+
 	healthHandler := &handler.HealthHandler{}
 	sparqlHandler := handler.NewSparqlHandler(cfg)
 
@@ -144,7 +162,7 @@ func main() {
 	meHandler := handler.MeHandler{Users: issues.NewDirectory(issueStore)}
 	glossaryHandler := handler.NewGlossaryHandler(glossary.New(gdbClient, cfg.DefaultNamespaceBaseIRI(), cfg.SchemaNamespace))
 
-	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler, translationHandler, assistantHandler)
+	r := newRouter(cfg, healthHandler, sparqlHandler, sourceHandler, validationHandler, sharedQueryHandler, annotationHandler, changeLogHandler, preferencesHandler, issuesHandler, meHandler, handler.ServiceNowPublic{Enabled: snSettings.Enabled(), Name: "ServiceNow", BulkCap: snSettings.BulkCap, SyncEnabled: snSettings.Enabled() && snSettings.SyncEnabled}, glossaryHandler, translationHandler, assistantHandler, conceptWriterHandler)
 
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -187,7 +205,7 @@ func main() {
 // healthcheck can't attach a header, and the route discloses nothing sensitive), every other route except
 // the session routes below requires a validly-signed, unexpired bearer JWT (STORY-002) verified against cfg.AuthJWTSecret.
 // Extracted from main() so it's testable without starting a real listener.
-func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler, translationHandler *handler.TranslateHandler, assistantHandler *handler.AssistantHandler) chi.Router {
+func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHandler *handler.SparqlHandler, sourceHandler *handler.SourceHandler, validationHandler *handler.ValidationHandler, sharedQueryHandler *handler.SharedQueryHandler, annotationHandler *handler.AnnotationHandler, changeLogHandler *handler.ChangeLogHandler, preferencesHandler *handler.PreferencesHandler, issuesHandler *handler.IssuesHandler, meHandler handler.MeHandler, serviceNow handler.ServiceNowPublic, glossaryHandler *handler.GlossaryHandler, translationHandler *handler.TranslateHandler, assistantHandler *handler.AssistantHandler, conceptWriterHandler *handler.ConceptWriterHandler) chi.Router {
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
@@ -202,7 +220,7 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 		r.Use(handler.CSRFGuard(cfg.AllowedOrigins))
 		r.Use(handler.UserIdentity(cfg.UserJWTSecret))
 		r.Get("/me", meHandler.Get)
-		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).WithTranslation(handler.TranslationPublic{Enabled: translationHandler != nil}).WithAssistant(handler.AssistantPublic{Enabled: assistantHandler != nil}).Get)
+		r.Get("/config", handler.NewConfigHandler(cfg).WithServiceNow(serviceNow).WithTranslation(handler.TranslationPublic{Enabled: translationHandler != nil}).WithAssistant(handler.AssistantPublic{Enabled: assistantHandler != nil}).WithConceptWriter(handler.ConceptWriterPublic{Enabled: conceptWriterHandler != nil}).Get)
 		if cfg.DevLoginEnabled {
 			devLogin := handler.NewDevLoginHandler(cfg.UserJWTSecret, cfg.CookieSecure)
 			r.Post("/auth/dev-login", devLogin.Login)
@@ -254,6 +272,11 @@ func newRouter(cfg config.Config, healthHandler *handler.HealthHandler, sparqlHa
 			// (main.go): absent, not 503, when off.
 			if assistantHandler != nil {
 				r.Post("/assistant/chat", assistantHandler.Chat)
+			}
+			// Only registered when translationSettings.Enabled() && Provider != ProviderDeepL
+			// (main.go): absent, not 503, when off.
+			if conceptWriterHandler != nil {
+				r.Post("/conceptwriter/generate", conceptWriterHandler.Generate)
 			}
 		})
 	})

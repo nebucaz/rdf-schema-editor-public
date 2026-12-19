@@ -601,3 +601,83 @@ describe('ConceptForm reflects an accepted translation locally (auto-translate-v
 		expect(screen.getAllByRole('tab')).toHaveLength(1);
 	});
 });
+
+describe('ConceptForm AI-assist trigger (ai-writer STORY-009)', () => {
+	const AI_LABEL = 'Get AI help with this definition';
+
+	it('shows no AI-assist icon for a brand-new concept (no initial)', () => {
+		setup({ conceptWriterEnabled: true, onAiAssist: vi.fn(async () => {}) });
+		expect(screen.queryByRole('button', { name: AI_LABEL })).toBeNull();
+	});
+
+	it('shows no AI-assist icon when onAiAssist is not given, even for an existing concept', () => {
+		setup({ initial: concept(), conceptWriterEnabled: true });
+		expect(screen.queryByRole('button', { name: AI_LABEL })).toBeNull();
+	});
+
+	it('is disabled, not hidden, when conceptWriterEnabled is false', () => {
+		setup({ initial: concept(), conceptWriterEnabled: false, onAiAssist: vi.fn(async () => {}) });
+		const button = screen.getByRole('button', { name: AI_LABEL });
+		expect(button).toBeDisabled();
+		expect(button.title).toMatch(/not configured/i);
+	});
+
+	it('is enabled when conceptWriterEnabled is true, and opens the AI-assist modal with a context built from the form', async () => {
+		setup({
+			initial: concept({ definitions: [{ text: 'A party that buys goods.', lang: 'en' }] }),
+			conceptWriterEnabled: true,
+			onAiAssist: vi.fn(async () => {})
+		});
+		const button = screen.getByRole('button', { name: AI_LABEL });
+		expect(button).toBeEnabled();
+		await fireEvent.click(button);
+		expect(screen.getByLabelText(/what should the definition say/i)).toBeTruthy();
+		expect(screen.getByText(/Current definition: A party that buys goods\./)).toBeTruthy();
+	});
+
+	it('includes broader/related concept titles+definitions and the scheme scope in the built context', async () => {
+		const parent = concept({ iri: 'urn:c:parent', prefLabels: [{ text: 'Party', lang: 'en' }], definitions: [{ text: 'Any actor.', lang: 'en' }] });
+		const sibling = concept({ iri: 'urn:c:sibling', prefLabels: [{ text: 'Supplier', lang: 'en' }], definitions: [{ text: 'One who sells.', lang: 'en' }] });
+		const schemeWithScope = [{ ...schemes[0], scope: { purpose: 'Shared business terms', decisionsSupported: '', outOfScope: '', stakeholders: '' } }];
+		const target = concept({ broader: ['urn:c:parent'], related: ['urn:c:sibling'] });
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ alternatives: ['x', 'y', 'z'] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+		vi.stubGlobal('fetch', fetchFn);
+		setup({
+			initial: target,
+			existing: [target, parent, sibling],
+			schemes: schemeWithScope,
+			conceptWriterEnabled: true,
+			onAiAssist: vi.fn(async () => {})
+		});
+		await fireEvent.click(screen.getByRole('button', { name: AI_LABEL }));
+		await fireEvent.click(screen.getByRole('button', { name: /^generate$/i }));
+		await waitFor(() => expect(fetchFn).toHaveBeenCalled());
+		const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		const body = JSON.parse(String(init.body));
+		expect(body.context).toMatch(/Party/);
+		expect(body.context).toMatch(/Any actor\./);
+		expect(body.context).toMatch(/Supplier/);
+		expect(body.context).toMatch(/One who sells\./);
+		expect(body.context).toMatch(/Shared business terms/);
+		vi.unstubAllGlobals();
+	});
+
+	it('applying a candidate fills the active tab\'s definition and calls onAiAssist with its language and the text', async () => {
+		const onAiAssist = vi.fn(async () => {});
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ alternatives: ['A refined definition.', 'b', 'c'] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+		vi.stubGlobal('fetch', fetchFn);
+		setup({
+			initial: concept({ definitions: [{ text: 'A party that buys goods.', lang: 'en' }] }),
+			conceptWriterEnabled: true,
+			onAiAssist
+		});
+		await fireEvent.click(screen.getByRole('button', { name: AI_LABEL }));
+		await fireEvent.click(screen.getByRole('button', { name: /^generate$/i }));
+		await waitFor(() => screen.getByDisplayValue('A refined definition.'));
+		const [applyFirst] = screen.getAllByRole('button', { name: /^apply$/i });
+		await fireEvent.click(applyFirst);
+		await waitFor(() => expect(onAiAssist).toHaveBeenCalledWith('en', 'A refined definition.'));
+		expect((screen.getByLabelText('Definition') as HTMLTextAreaElement).value).toBe('A refined definition.');
+		vi.unstubAllGlobals();
+	});
+});

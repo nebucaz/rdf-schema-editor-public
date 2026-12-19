@@ -20,7 +20,12 @@ import {
 	TRANSLATION_FIELD_PREDICATE_IRI,
 	TRANSLATION_LANG_PREDICATE_IRI,
 	TRANSLATION_PROVIDER_PREDICATE_IRI,
-	TRANSLATION_AT_PREDICATE_IRI
+	TRANSLATION_AT_PREDICATE_IRI,
+	AI_ASSIST_PREDICATE_IRI,
+	AI_ASSIST_FIELD_PREDICATE_IRI,
+	AI_ASSIST_LANG_PREDICATE_IRI,
+	AI_ASSIST_PROVIDER_PREDICATE_IRI,
+	AI_ASSIST_AT_PREDICATE_IRI
 } from '#lib/utils/iri.js';
 
 const CORE = 'http://example.org/core';
@@ -489,6 +494,23 @@ describe('SparqlConnector — concepts (STORY-322)', () => {
 		]);
 	});
 
+	it('fetchConcepts reads AI-assist provenance marks and never cross-reads them as translation marks (ai-writer STORY-005)', async () => {
+		const c = `${VOCAB}#X`;
+		const bn = { value: '_:b0' };
+		vi.stubGlobal('fetch', mockFetch({
+			select: () => [
+				{ c: { value: c }, p: { value: SKOS.prefLabel }, o: { value: 'X' }, lang: { value: 'en' } },
+				{ c: { value: c }, p: { value: AI_ASSIST_PREDICATE_IRI }, o: bn,
+					aiField: { value: 'definition' }, aiLang: { value: 'de' }, aiProvider: { value: 'Claude' }, aiAt: { value: '2026-12-19T10:00:00Z' } }
+			]
+		}).fn);
+		const { concepts } = await connector().fetchConcepts(CORE);
+		expect(concepts[0].aiAssistMarks).toEqual([
+			{ field: 'definition', lang: 'de', provider: 'Claude', at: '2026-12-19T10:00:00Z' }
+		]);
+		expect(concepts[0].translationMarks).toEqual([]);
+	});
+
 	it('fetchConcepts reads notation (STORY-406)', async () => {
 		const c = `${VOCAB}#X`;
 		vi.stubGlobal('fetch', mockFetch({
@@ -580,6 +602,14 @@ describe('SparqlConnector — concepts (STORY-322)', () => {
 		await connector().updateConcept(CORE, `${VOCAB}#BankFinance`, draft);
 		const keep = updates[0].match(/NOT IN \(([^)]*)\)/)![1];
 		expect(keep).toContain(TRANSLATION_PREDICATE_IRI);
+	});
+
+	it('updateConcept keeps AI-assist provenance marks across an ordinary save (ai-writer STORY-005)', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, `${VOCAB}#BankFinance`, draft);
+		const keep = updates[0].match(/NOT IN \(([^)]*)\)/)![1];
+		expect(keep).toContain(AI_ASSIST_PREDICATE_IRI);
 	});
 
 	it('fetchConcepts is one paged query that reads every triple, not one row per label combination', async () => {
@@ -760,6 +790,94 @@ describe('SparqlConnector — translation provenance (STORY-670)', () => {
 		await connector().updateConcept(CORE, concept, draft);
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).not.toContain(TRANSLATION_FIELD_PREDICATE_IRI);
+	});
+});
+
+describe('SparqlConnector — AI-assist provenance (ai-writer STORY-005)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const concept = `${VOCAB}#BankFinance`;
+
+	it('markConceptAiAssisted writes one provenance blank node in the concept\'s own vocab graph', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptAiAssisted(CORE, concept, 'definition', 'de', 'Claude', '2026-12-19T10:00:00Z');
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain(`GRAPH <${VOCAB}>`);
+		expect(u).toContain(`<${concept}> <${AI_ASSIST_PREDICATE_IRI}>`);
+		expect(u).toContain(`<${AI_ASSIST_FIELD_PREDICATE_IRI}> "definition"`);
+		expect(u).toContain(`<${AI_ASSIST_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain(`<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "Claude"`);
+		expect(u).toContain(`<${AI_ASSIST_AT_PREDICATE_IRI}> "2026-12-19T10:00:00Z"^^xsd:dateTime`);
+	});
+
+	it('markConceptAiAssisted clears any existing mark for the same (field, lang) first, so re-applying never leaves two marks', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptAiAssisted(CORE, concept, 'definition', 'de', 'Claude', '2026-12-19T11:00:00Z');
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain('DELETE WHERE');
+		expect(updates[0]).toContain(`<${concept}> <${AI_ASSIST_PREDICATE_IRI}> ?bn`);
+		expect(updates[0]).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "definition"`);
+		expect(updates[0]).toContain(`?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "de"`);
+	});
+
+	it('markConceptAiAssisted escapes the provider name', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().markConceptAiAssisted(CORE, concept, 'definition', 'fr', 'Weird "Provider"', '2026-12-19T10:00:00Z');
+		expect(updates[0]).toContain(`<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "Weird \\"Provider\\""`);
+	});
+
+	it('clearConceptAiAssistMark removes exactly the (field, lang) mark, not other marks on the same concept', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await connector().clearConceptAiAssistMark(CORE, concept, 'definition', 'de');
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`GRAPH <${VOCAB}>`);
+		expect(u).toContain(`<${concept}> <${AI_ASSIST_PREDICATE_IRI}> ?bn`);
+		expect(u).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "definition"`);
+		expect(u).toContain(`?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain('?bn ?p ?o');
+	});
+
+	it('updateConcept writes the draft and marks a field ai-assisted in one update', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, concept, { ...draft, definitions: [{ text: 'Composed definition.', lang: 'de' }] }, {
+			markAiAssisted: { field: 'definition', lang: 'de', provider: 'Claude', at: '2026-12-19T10:00:00Z' }
+		});
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('"Composed definition."@de');
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "definition"`);
+		expect(u).toContain(`?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "de"`);
+		expect(u).toContain(`<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "Claude"`);
+		expect(u).toContain(`<${AI_ASSIST_AT_PREDICATE_IRI}> "2026-12-19T10:00:00Z"^^xsd:dateTime`);
+	});
+
+	it('updateConcept without markAiAssisted behaves exactly as before (one update, no mark ops)', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, concept, draft);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).not.toContain(AI_ASSIST_FIELD_PREDICATE_IRI);
+	});
+
+	it('updateConcept with both markTranslated and markAiAssisted writes both marks in one update', async () => {
+		const { fn, updates } = mockFetch({ exists: true });
+		vi.stubGlobal('fetch', fn);
+		await connector().updateConcept(CORE, concept, draft, {
+			markTranslated: { field: 'prefLabel', lang: 'de', provider: 'DeepL', at: '2026-12-19T09:00:00Z' },
+			markAiAssisted: { field: 'definition', lang: 'de', provider: 'Claude', at: '2026-12-19T10:00:00Z' }
+		});
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain(`<${TRANSLATION_PROVIDER_PREDICATE_IRI}> "DeepL"`);
+		expect(u).toContain(`<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "Claude"`);
 	});
 });
 

@@ -17,6 +17,7 @@ type ConfigHandler struct {
 	serviceNow              ServiceNowPublic
 	translation             TranslationPublic
 	assistant               AssistantPublic
+	conceptWriter           ConceptWriterPublic
 }
 
 // TranslationPublic is the part of the translation settings the UI may see: whether a provider is
@@ -41,6 +42,20 @@ type AssistantPublic struct {
 // WithAssistant sets the assistant block of the reply; without it the feature reads as off.
 func (h *ConfigHandler) WithAssistant(p AssistantPublic) *ConfigHandler {
 	h.assistant = p
+	return h
+}
+
+// ConceptWriterPublic is the part of the AI-assisted concept definitions settings the UI may see:
+// whether the provider is configured at all (translation.Settings.Enabled() && Provider !=
+// ProviderDeepL, identical formula to AssistantPublic). No provider name, no key — just enough for
+// the UI to gray itself out.
+type ConceptWriterPublic struct {
+	Enabled bool `json:"enabled"`
+}
+
+// WithConceptWriter sets the conceptWriter block of the reply; without it the feature reads as off.
+func (h *ConfigHandler) WithConceptWriter(p ConceptWriterPublic) *ConfigHandler {
+	h.conceptWriter = p
 	return h
 }
 
@@ -71,7 +86,8 @@ func NewConfigHandler(cfg config.Config) *ConfigHandler {
 
 // Get replies `{"defaultNamespaceBaseIri", "devLoginEnabled", "issueTracker": {"name", "enabled"},
 // "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"}, "translation": {"enabled"},
-// "assistant": {"enabled"}}`. The tracker URL template itself is never exposed.
+// "assistant": {"enabled"}, "conceptWriter": {"enabled"}}`. The tracker URL template itself is
+// never exposed.
 func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -81,5 +97,6 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"serviceNow":              h.serviceNow,
 		"translation":             h.translation,
 		"assistant":               h.assistant,
+		"conceptWriter":           h.conceptWriter,
 	})
 }

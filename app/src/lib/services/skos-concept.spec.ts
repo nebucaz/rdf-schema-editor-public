@@ -16,6 +16,7 @@ import {
 	type Concept,
 	canTransition,
 	findSimilarConcepts,
+	isAiAssisted,
 	isMachineTranslated,
 	nextStatuses,
 	normaliseLabel,
@@ -386,6 +387,43 @@ describe('isMachineTranslated (STORY-670)', () => {
 
 	it('is false when the concept has no translation marks at all', () => {
 		expect(isMachineTranslated(concept(), 'prefLabel', 'de')).toBe(false);
+	});
+});
+
+describe('isAiAssisted (ai-writer STORY-005)', () => {
+	const concept = (over: Partial<Concept> = {}): Concept => ({
+		...draft(),
+		iri: 'http://x/vocab#C',
+		created: '',
+		modified: '',
+		deprecatedOn: '',
+		...over
+	});
+
+	it('reflects exactly the stored marks', () => {
+		const c = concept({
+			aiAssistMarks: [{ field: 'definition', lang: 'de', provider: 'Claude', at: '2026-12-19T10:00:00Z' }]
+		});
+		expect(isAiAssisted(c, 'definition', 'de')).toBe(true);
+	});
+
+	it('has no false positive for a language/field never ai-assisted', () => {
+		const c = concept({
+			aiAssistMarks: [{ field: 'definition', lang: 'de', provider: 'Claude', at: '2026-12-19T10:00:00Z' }]
+		});
+		expect(isAiAssisted(c, 'definition', 'fr')).toBe(false);
+		expect(isAiAssisted(c, 'prefLabel', 'de')).toBe(false);
+	});
+
+	it('is false when the concept has no ai-assist marks at all', () => {
+		expect(isAiAssisted(concept(), 'definition', 'de')).toBe(false);
+	});
+
+	it('never reads a translation mark as an ai-assist mark', () => {
+		const c = concept({
+			translationMarks: [{ field: 'definition', lang: 'de', provider: 'DeepL', at: '2026-12-19T10:00:00Z' }]
+		});
+		expect(isAiAssisted(c, 'definition', 'de')).toBe(false);
 	});
 });
 

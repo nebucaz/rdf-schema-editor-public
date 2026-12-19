@@ -105,6 +105,10 @@ export interface Concept extends ConceptDraft {
 	/** Machine-translation provenance (STORY-670): one entry per `(field, lang)` still unreviewed
 	 *  since it was translated; absent or missing an entry means no mark for that pair. */
 	translationMarks?: TranslationMark[];
+	/** AI-assist provenance (ai-writer STORY-005): one entry per `(field, lang)` still unreviewed
+	 *  since it was composed by the concept writer; absent or missing an entry means no mark for
+	 *  that pair. A parallel, distinct kind from `translationMarks` — never cross-read with it. */
+	aiAssistMarks?: AiAssistMark[];
 }
 
 /** One `rse:translation` blank node read off a concept. */
@@ -115,9 +119,22 @@ export interface TranslationMark {
 	at: string;
 }
 
+/** One `rse:aiAssist` blank node read off a concept. */
+export interface AiAssistMark {
+	field: string;
+	lang: string;
+	provider: string;
+	at: string;
+}
+
 /** Whether `field`/`lang` on `concept` carries an unreviewed machine-translation mark. */
 export function isMachineTranslated(concept: Pick<Concept, 'translationMarks'>, field: string, lang: string): boolean {
 	return (concept.translationMarks ?? []).some((m) => m.field === field && m.lang === lang);
+}
+
+/** Whether `field`/`lang` on `concept` carries an unreviewed AI-assist mark. */
+export function isAiAssisted(concept: Pick<Concept, 'aiAssistMarks'>, field: string, lang: string): boolean {
+	return (concept.aiAssistMarks ?? []).some((m) => m.field === field && m.lang === lang);
 }
 
 /** The lifecycle moves one step forward; nothing goes back and retired is final. */

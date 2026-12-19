@@ -7,14 +7,18 @@
 	import AuthorityPicker from './AuthorityPicker.svelte';
 	import RationaleField from './RationaleField.svelte';
 	import TranslateConceptModal from './TranslateConceptModal.svelte';
-	import { TRANSLATION_ENABLED } from '#lib/config.js';
+	import ConceptWriterModal from './ConceptWriterModal.svelte';
+	import { CONCEPT_WRITER_ENABLED, TRANSLATION_ENABLED } from '#lib/config.js';
 	import type { TranslatableField } from '#lib/services/translate-concept.js';
+	import { relationsOf } from '#lib/services/concept-relations.js';
+	import { buildConceptWriterContext, type ConceptWriterContextInput, type RelatedConceptRef } from '#lib/services/concept-writer-context.js';
 	import {
 		COMMON_LANG_TAGS,
 		conceptTitle,
 		findSimilarConcepts,
 		isValidLangTag,
 		languagesOf,
+		primaryText,
 		schemeDisplayName,
 		textIn,
 		validateConceptDraft,
@@ -47,6 +51,12 @@
 		/** Opens the Translate modal automatically, pre-selected to this language (auto-translate-voc
 		 *  STORY-674) — set from the `incomplete-language-coverage` gate's Open link (`?translateTo=`). */
 		initialTranslateTo?: string;
+		/** Whether the backend has a concept-writer provider configured (ai-writer STORY-007); the
+		 *  AI-assist icon is disabled, not hidden, when false. */
+		conceptWriterEnabled?: boolean;
+		/** Applies one AI-written alternative to `initial`'s definition (ai-writer STORY-009); the
+		 *  AI-assist icon only shows when both this and `initial` (an existing concept) are present. */
+		onAiAssist?: (lang: string, text: string) => Promise<void>;
 	}
 
 	let {
@@ -61,7 +71,9 @@
 		businessUnits = [],
 		translationEnabled = TRANSLATION_ENABLED,
 		onTranslate,
-		initialTranslateTo
+		initialTranslateTo,
+		conceptWriterEnabled = CONCEPT_WRITER_ENABLED,
+		onAiAssist
 	}: Props = $props();
 
 	let showTranslate = $state(Boolean(initial && onTranslate && initialTranslateTo));
@@ -334,6 +346,47 @@
 		else tabs[index].definition = text;
 		select(index);
 	}
+
+	let showAiAssist = $state(false);
+	let aiAssistContext = $state('');
+
+	/** One related concept's title+definition for the AI-assist context (ai-writer STORY-009), via
+	 *  the already-loaded `existing` list; an IRI that resolves to nothing falls back to itself. */
+	function relatedRef(iri: string): RelatedConceptRef {
+		const c = byIri.get(iri);
+		if (!c) return { title: iri, definition: '' };
+		return { title: conceptTitle(c), definition: primaryText(c.definitions, tab.lang.trim()) };
+	}
+
+	/** Opens AI-assist from the Definition field's icon: builds STORY-006's context from the form's
+	 *  current state and `initial`'s own broader/related concepts and scheme scope. */
+	function openAiAssist() {
+		if (!initial) return;
+		const scheme = schemes.find((s) => s.iri === schemeIri);
+		const input: ConceptWriterContextInput = {
+			lang: tab.lang,
+			prefLabel: tab.pref,
+			definition: tab.definition,
+			scopeNote: tab.scopeNote,
+			disambiguation,
+			examples: exampleText.split('\n').map((l) => l.trim()).filter(Boolean),
+			broader: (initial.broader ?? []).map(relatedRef),
+			related: relationsOf(initial, existing).related.map(relatedRef),
+			scheme: scheme ? { name: schemeDisplayName(scheme), scope: scheme.scope } : undefined
+		};
+		aiAssistContext = buildConceptWriterContext(input);
+		showAiAssist = true;
+	}
+
+	/** Applying an AI-written alternative (ai-writer STORY-009): saves it through `onAiAssist` and,
+	 *  on success, fills it into the already-active tab's definition (mirrors `handleTranslate`'s
+	 *  merge-into-`tabs` behavior; no new tab is added since the assist action always targets the
+	 *  already-active tab's language). */
+	async function handleAiAssist(text: string) {
+		if (!onAiAssist) return;
+		await onAiAssist(tab.lang, text);
+		tabs[activeIndex].definition = text;
+	}
 </script>
 
 <form onsubmit={submit} novalidate>
@@ -408,10 +461,22 @@
 			<textarea bind:value={tabs[activeIndex].hidden} rows="2" placeholder="Misspellings and retired terms, found by search but not shown"></textarea>
 		</label>
 		<div class="field">
-			<label>
-				Definition
-				<textarea bind:value={tabs[activeIndex].definition} rows="3"></textarea>
-			</label>
+			<div class="field-label-row">
+				<label for="concept-definition">Definition</label>
+				{#if initial && onAiAssist}
+					<button
+						type="button"
+						class="ai-assist-button"
+						aria-label="Get AI help with this definition"
+						title={conceptWriterEnabled ? 'Get AI help with this definition' : 'AI assist is not configured'}
+						disabled={!conceptWriterEnabled}
+						onclick={openAiAssist}
+					>
+						<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+					</button>
+				{/if}
+			</div>
+			<textarea id="concept-definition" bind:value={tabs[activeIndex].definition} rows="3"></textarea>
 			<span class="hint">Say what kind of thing it is, then what sets it apart (genus and differentia): "A party (genus) that buys goods or services (differentia)."</span>
 		</div>
 		<div class="field">
@@ -510,6 +575,16 @@
 	/>
 {/if}
 
+{#if initial && onAiAssist}
+	<ConceptWriterModal
+		isOpen={showAiAssist}
+		context={aiAssistContext}
+		currentDefinition={tab.definition}
+		onApply={handleAiAssist}
+		onClose={() => (showAiAssist = false)}
+	/>
+{/if}
+
 <style>
 	form {
 		display: flex;
@@ -540,6 +615,29 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.3rem;
+	}
+
+	.field-label-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.3rem;
+	}
+
+	.ai-assist-button {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		background: transparent;
+		border: 1px solid var(--color-border);
+		color: var(--color-text);
+		cursor: pointer;
+		padding: 3px 6px;
+		border-radius: 4px;
+	}
+
+	.ai-assist-button:hover:not(:disabled) {
+		background: var(--color-hover);
 	}
 
 	.checkbox-label {

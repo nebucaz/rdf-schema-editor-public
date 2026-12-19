@@ -311,6 +311,24 @@ Documentation panel's "Vocabulary" page.
    suggestion, bulk-translating a scheme — follow the human runbook `spec/auto-translate-voc/RUNBOOK.md`
    (STORY-677), which also covers switching providers and the disabled state above.
 
+## AI-assisted concept definitions
+
+Next to a concept's **Definition** field on the Vocabulary page, an assist icon opens a popup where you type
+free-text instructions ("what the definition should be or what to change") and get three alternative
+definitions back, grounded in the concept's own preferred label, scope note, disambiguation, examples,
+broader/related concepts and the owning scheme's stated purpose and boundaries. Apply one into the open form
+(it never writes to GraphDB directly), regenerate with the same or edited instructions, or cancel. It only
+appears when editing an existing concept, since resolving that context needs a saved concept's IRI — same
+gating as the Translate button. An accepted alternative is saved with the same kind of provenance mark
+Translate already records (field, language, provider, timestamp), cleared the moment a human edits the field
+again.
+
+It has **no environment variable of its own** — like Graph Assistant, it piggybacks entirely on
+`TRANSLATION_PROVIDER` above: enabled whenever that's `llm` or `compat`, and unavailable when it's unset or
+`deepl` (DeepL has no chat/completion API to compose free text with). `GET /config` reports it as
+`conceptWriter: {enabled}`, which the app reads to gray the icon out with an explanatory tooltip when it's
+off. For the live check against a real `llm`/`compat` gateway, see `spec/ai-writer/RUNBOOK.md`.
+
 ## App version
 
 The version shown at the bottom of the Settings menu is `version` in `app/package.json`, followed by

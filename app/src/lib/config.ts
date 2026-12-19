@@ -50,6 +50,7 @@ export type RuntimeConfigResult =
 			serviceNow: ServiceNowConfig;
 			translationEnabled: boolean;
 			assistantEnabled: boolean;
+			conceptWriterEnabled: boolean;
 	  }
 	| { ok: false; message: string };
 
@@ -66,6 +67,7 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			serviceNow?: { enabled?: unknown; name?: unknown; bulkCap?: unknown; syncEnabled?: unknown } | null;
 			translation?: { enabled?: unknown } | null;
 			assistant?: { enabled?: unknown } | null;
+			conceptWriter?: { enabled?: unknown } | null;
 		};
 		if (typeof body.defaultNamespaceBaseIri !== 'string' || !body.defaultNamespaceBaseIri) {
 			return { ok: false, message: `GET ${url} returned no defaultNamespaceBaseIri` };
@@ -85,7 +87,8 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 				syncEnabled: body.serviceNow?.syncEnabled === true
 			},
 			translationEnabled: body.translation?.enabled === true,
-			assistantEnabled: body.assistant?.enabled === true
+			assistantEnabled: body.assistant?.enabled === true,
+			conceptWriterEnabled: body.conceptWriter?.enabled === true
 		};
 	} catch (e) {
 		return { ok: false, message: e instanceof Error ? e.message : String(e) };
@@ -112,6 +115,9 @@ export const TRANSLATION_ENABLED: boolean = loaded?.ok ? loaded.translationEnabl
 
 /** Whether the chat assistant is configured (`POST /api/assistant/chat`); false until loaded and in tests/builds. */
 export const ASSISTANT_ENABLED: boolean = loaded?.ok ? loaded.assistantEnabled : false;
+
+/** Whether the AI concept writer is configured (`POST /api/conceptwriter/generate`); false until loaded and in tests/builds. */
+export const CONCEPT_WRITER_ENABLED: boolean = loaded?.ok ? loaded.conceptWriterEnabled : false;
 
 /**
  * The default (pre-existing, backend-configured) namespace's base IRI — the single seed value every

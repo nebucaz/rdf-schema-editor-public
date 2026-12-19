@@ -32,7 +32,8 @@
 	import { changeKindForConceptEdit, conceptChangeSummary, conceptHistory, relationEntry, type ChangeLogEntryInput, type HistoryNote } from '#lib/services/change-log.js';
 	import { fetchChangeLog } from '#lib/services/changelog-client.js';
 	import { utcTimestamp, type SchemeMetadata } from '#lib/services/scheme-metadata.js';
-	import { withTranslatedField, type TranslatableField } from '#lib/services/translate-concept.js';
+	import { withAiAssistedDefinition, withTranslatedField, type TranslatableField } from '#lib/services/translate-concept.js';
+	import { CONCEPT_WRITER_ENABLED } from '#lib/config.js';
 	import { recordChange } from '#lib/services/change-log-actions.js';
 	import { reviewConceptUrl, reviewSchemeUrl } from '#lib/services/review-links.js';
 	import { schemeIdForIri } from '#lib/services/scheme-id.js';
@@ -297,6 +298,25 @@
 		if (!core) return;
 		await sparqlConnector.bulkTranslateConcepts(core, entries, TRANSLATION_PROVENANCE_PROVIDER, utcTimestamp());
 		await load();
+	}
+
+	/** The browser never learns which backend provider generated the text (`/config` reports only
+	 *  whether one is configured); the provenance mark names the feature generically instead, same
+	 *  reasoning as `TRANSLATION_PROVENANCE_PROVIDER` (ai-writer STORY-009). */
+	const AI_WRITER_PROVENANCE_PROVIDER = 'AI-assisted definition';
+
+	/** Applying one of the AI concept writer's alternatives (ai-writer STORY-009): merges it into the
+	 *  concept's draft and saves through `updateConcept`'s `markAiAssisted` option, so the value and
+	 *  its provenance mark are written in one update, parallel to `translateConceptField`. */
+	async function applyAiAssistedDefinition(lang: string, text: string) {
+		if (!core || !editing || editing === 'new') return;
+		const target = editing;
+		const draft = withAiAssistedDefinition(target, lang, text);
+		await sparqlConnector.updateConcept(core, target.iri, draft, {
+			markAiAssisted: { field: 'definition', lang, provider: AI_WRITER_PROVENANCE_PROVIDER, at: utcTimestamp() }
+		});
+		await load();
+		editing = concepts.find((c) => c.iri === target.iri) ?? editing;
 	}
 
 	async function addAlternative(conceptIri: string, text: string, lang: string) {
@@ -873,6 +893,8 @@
 			{collections}
 			{businessUnits}
 			initialTranslateTo={initialTranslateTo ?? undefined}
+			onAiAssist={applyAiAssistedDefinition}
+			conceptWriterEnabled={CONCEPT_WRITER_ENABLED}
 			bind:rationale
 		/>
 	{/if}

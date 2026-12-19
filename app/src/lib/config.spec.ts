@@ -94,7 +94,7 @@ describe('loadRuntimeConfig (static-frontend STORY-011)', () => {
 		const result = await loadRuntimeConfig(
 			respond({ defaultNamespaceBaseIri: 'http://example.org/ns/schema#', devLoginEnabled: true })
 		);
-		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false });
+		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false, conceptWriterEnabled: false });
 	});
 
 	it('reports a failed request as an error', async () => {
@@ -185,5 +185,26 @@ describe('assistant config (graph-assistant STORY-005)', () => {
 	it('exposes ASSISTANT_ENABLED as off in tests', async () => {
 		const { ASSISTANT_ENABLED } = await import('./config');
 		expect(ASSISTANT_ENABLED).toBe(false);
+	});
+});
+
+describe('concept writer config (ai-writer STORY-007)', () => {
+	it('reads conceptWriter.enabled from /api/config and treats its absence as off', async () => {
+		const { loadRuntimeConfig } = await import('./config');
+		const reply = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+		const base = { defaultNamespaceBaseIri: 'http://x/ns', devLoginEnabled: false };
+		expect(await loadRuntimeConfig(reply({ ...base, conceptWriter: { enabled: true } }))).toMatchObject({
+			ok: true,
+			conceptWriterEnabled: true
+		});
+		expect(await loadRuntimeConfig(reply(base))).toMatchObject({ ok: true, conceptWriterEnabled: false });
+		expect(await loadRuntimeConfig(reply({ ...base, conceptWriter: { enabled: 'yes' } }))).toMatchObject({
+			conceptWriterEnabled: false
+		});
+	});
+
+	it('exposes CONCEPT_WRITER_ENABLED as off in tests', async () => {
+		const { CONCEPT_WRITER_ENABLED } = await import('./config');
+		expect(CONCEPT_WRITER_ENABLED).toBe(false);
 	});
 });

@@ -204,7 +204,12 @@ import {
 	TRANSLATION_FIELD_PREDICATE_IRI,
 	TRANSLATION_LANG_PREDICATE_IRI,
 	TRANSLATION_PROVIDER_PREDICATE_IRI,
-	TRANSLATION_AT_PREDICATE_IRI
+	TRANSLATION_AT_PREDICATE_IRI,
+	AI_ASSIST_PREDICATE_IRI,
+	AI_ASSIST_FIELD_PREDICATE_IRI,
+	AI_ASSIST_LANG_PREDICATE_IRI,
+	AI_ASSIST_PROVIDER_PREDICATE_IRI,
+	AI_ASSIST_AT_PREDICATE_IRI
 } from '#lib/utils/iri.js';
 import {
 	DEFAULT_NAMESPACE_BASE_IRI,
@@ -6521,7 +6526,10 @@ export class SparqlConnector {
 		coreBaseIri: string,
 		iri: string,
 		input: ConceptDraft,
-		options?: { markTranslated?: { field: string; lang: string; provider: string; at: string } }
+		options?: {
+			markTranslated?: { field: string; lang: string; provider: string; at: string };
+			markAiAssisted?: { field: string; lang: string; provider: string; at: string };
+		}
 	): Promise<void> {
 		const vocab = this.vocabGraph(coreBaseIri);
 		const { draft, unitTriples } = await this.resolveAuthority(coreBaseIri, input);
@@ -6532,7 +6540,9 @@ export class SparqlConnector {
 		}
 		const mark = options?.markTranslated;
 		const markOp = mark ? ` ;\n${this.markConceptTranslatedOps(vocab, iri, mark.field, mark.lang, mark.provider, mark.at)}` : '';
-		await this.executeUpdate(`${PREFIXES} ${replace}${markOp} ;\n${this.touchSchemeOfConcept(vocab, iri)}`);
+		const aiMark = options?.markAiAssisted;
+		const aiMarkOp = aiMark ? ` ;\n${this.markConceptAiAssistedOps(vocab, iri, aiMark.field, aiMark.lang, aiMark.provider, aiMark.at)}` : '';
+		await this.executeUpdate(`${PREFIXES} ${replace}${markOp}${aiMarkOp} ;\n${this.touchSchemeOfConcept(vocab, iri)}`);
 	}
 
 	/** The two operations that replace a concept's fields with `draft`, keeping what the form does not edit:
@@ -6547,6 +6557,7 @@ export class SparqlConnector {
 			SKOS.related,
 			...MAPPING_KINDS.map((k) => SKOS[k]),
 			TRANSLATION_PREDICATE_IRI,
+			AI_ASSIST_PREDICATE_IRI,
 			...(draft.topConcept ? [] : [SKOS.broader])
 		];
 		const keptList = kept.map((p) => `<${p}>`).join(', ');
@@ -6600,6 +6611,53 @@ export class SparqlConnector {
 		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
 		const vocab = this.vocabGraph(coreBaseIri);
 		await this.executeUpdate(`${PREFIXES} ${this.markConceptTranslatedOps(vocab, conceptIri, field, lang, provider, at)}`);
+	}
+
+	/** `DELETE WHERE` for the AI-assist provenance blank node (if any) of this `(field, lang)` pair —
+	 *  a direct structural mirror of `clearConceptTranslationMarkOp`, under the `AI_ASSIST_*`
+	 *  predicates (ai-writer STORY-005). */
+	private clearConceptAiAssistMarkOp(vocab: string, conceptIri: string, field: string, lang: string): string {
+		const pattern = `<${conceptIri}> <${AI_ASSIST_PREDICATE_IRI}> ?bn . ?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" . ?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" . ?bn ?p ?o .`;
+		return `DELETE WHERE { ${inGraph(pattern, vocab)} }`;
+	}
+
+	/** Removes the AI-assist provenance mark (if any) for `(field, lang)` on `conceptIri` — called
+	 *  whenever a human edits that value again through the ordinary `ConceptForm` save path, so a
+	 *  saved value is either "AI-assisted, unreviewed-since" or carries no provenance node at all. */
+	async clearConceptAiAssistMark(coreBaseIri: string, conceptIri: string, field: string, lang: string): Promise<void> {
+		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
+		const vocab = this.vocabGraph(coreBaseIri);
+		await this.executeUpdate(`${PREFIXES} ${this.clearConceptAiAssistMarkOp(vocab, conceptIri, field, lang)}`);
+	}
+
+	/** The two operations (clear any existing mark for the pair, then insert the new one) that record
+	 *  `(field, lang)` on `conceptIri` as AI-assisted — the op-builder behind both the standalone
+	 *  `markConceptAiAssisted` and `updateConcept`'s `markAiAssisted` option, mirroring
+	 *  `markConceptTranslatedOps` under its own `AI_ASSIST_*` predicates. */
+	private markConceptAiAssistedOps(vocab: string, conceptIri: string, field: string, lang: string, provider: string, at: string): string {
+		const clear = this.clearConceptAiAssistMarkOp(vocab, conceptIri, field, lang);
+		const mark = `<${conceptIri}> <${AI_ASSIST_PREDICATE_IRI}> [
+			<${AI_ASSIST_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" ;
+			<${AI_ASSIST_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" ;
+			<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "${this.escapeString(provider)}" ;
+			<${AI_ASSIST_AT_PREDICATE_IRI}> "${this.escapeString(at)}"^^xsd:dateTime
+		] .`;
+		return `${clear} ;\nINSERT DATA { ${inGraph(mark, vocab)} }`;
+	}
+
+	/** Records `(field, lang)` on `conceptIri` as AI-assisted by `provider` at `at` (ISO `xsd:dateTime`):
+	 *  clears any existing mark for that same pair first, so re-applying never leaves two blank nodes. */
+	async markConceptAiAssisted(
+		coreBaseIri: string,
+		conceptIri: string,
+		field: string,
+		lang: string,
+		provider: string,
+		at: string
+	): Promise<void> {
+		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
+		const vocab = this.vocabGraph(coreBaseIri);
+		await this.executeUpdate(`${PREFIXES} ${this.markConceptAiAssistedOps(vocab, conceptIri, field, lang, provider, at)}`);
 	}
 
 	/** Writes every accepted row of a bulk "Translate scheme" run (auto-translate-voc STORY-673) in one
@@ -6676,7 +6734,7 @@ export class SparqlConnector {
 		const filters = this.conceptFilterPatterns(options);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?c ?p ?o ?lang ?markField ?markLang ?markProvider ?markAt ${fromClause(...vocabs)} WHERE {
+			SELECT ?c ?p ?o ?lang ?markField ?markLang ?markProvider ?markAt ?aiField ?aiLang ?aiProvider ?aiAt ${fromClause(...vocabs)} WHERE {
 				{ SELECT ?c (MIN(LCASE(STR(?l))) AS ?sortKey) WHERE {
 					?c a <${SKOS.Concept}> . ${filters}
 					OPTIONAL { ?c <${SKOS.prefLabel}> ?l }
@@ -6691,6 +6749,13 @@ export class SparqlConnector {
 						<${TRANSLATION_PROVIDER_PREDICATE_IRI}> ?markProvider ;
 						<${TRANSLATION_AT_PREDICATE_IRI}> ?markAt .
 				}
+				OPTIONAL {
+					?c <${AI_ASSIST_PREDICATE_IRI}> ?o .
+					?o <${AI_ASSIST_FIELD_PREDICATE_IRI}> ?aiField ;
+						<${AI_ASSIST_LANG_PREDICATE_IRI}> ?aiLang ;
+						<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> ?aiProvider ;
+						<${AI_ASSIST_AT_PREDICATE_IRI}> ?aiAt .
+				}
 			}
 		`);
 		const byIri = new Map<string, Concept>();
@@ -6702,7 +6767,7 @@ export class SparqlConnector {
 					prefLabels: [], altLabels: [], hiddenLabels: [],
 					definitions: [], scopeNotes: [], notation: [], example: [], editorialNote: [], disambiguation: '', schemeIri: '', topConcept: false,
 					status: 'proposed', source: '', authority: '', replacedBy: '', deprecationReason: '',
-					created: '', modified: '', deprecatedOn: '', broader: [], related: [], mappings: [], translationMarks: []
+					created: '', modified: '', deprecatedOn: '', broader: [], related: [], mappings: [], translationMarks: [], aiAssistMarks: []
 				};
 				byIri.set(c.iri, c);
 			}
@@ -6716,6 +6781,16 @@ export class SparqlConnector {
 							lang: b.markLang.value,
 							provider: b.markProvider.value,
 							at: b.markAt.value
+						});
+					}
+					break;
+				case AI_ASSIST_PREDICATE_IRI:
+					if (b.aiField && b.aiLang && b.aiProvider && b.aiAt) {
+						(c.aiAssistMarks ??= []).push({
+							field: b.aiField.value,
+							lang: b.aiLang.value,
+							provider: b.aiProvider.value,
+							at: b.aiAt.value
 						});
 					}
 					break;
