@@ -11,7 +11,12 @@ import (
 type fakeGraph struct {
 	updates  []string
 	queries  []string
+	asks     []string
 	bindings []map[string]graphdb.Binding
+	// classDeclared controls Ask's answer for the `ChangeLogEntry` existence check; defaults to true
+	// (already declared) so the many tests below that don't care about class declaration keep their
+	// existing update-count/indexing assertions unchanged.
+	classDeclared bool
 }
 
 func (g *fakeGraph) Update(_ context.Context, u string) error {
@@ -24,10 +29,15 @@ func (g *fakeGraph) Select(_ context.Context, q string) (graphdb.SelectResult, e
 	r.Results.Bindings = g.bindings
 	return r, nil
 }
+func (g *fakeGraph) Ask(_ context.Context, q string) (bool, error) {
+	g.asks = append(g.asks, q)
+	return g.classDeclared, nil
+}
 
 const ns = "http://example.org/o"
 
 func svc(g *fakeGraph) *Service {
+	g.classDeclared = true // ChangeLogEntry already declared: keeps existing tests' update-count/indexing assertions unchanged
 	s := New(g, ns)
 	s.mint = func() string { return "T1" }
 	return s
@@ -60,6 +70,58 @@ func TestAddWritesOneEntryWithTheServersStamp(t *testing.T) {
 	if strings.Contains(u, "versionInfo") {
 		t.Error("a plain change must not touch the version")
 	}
+}
+
+// TestAddDeclaresTheChangeLogEntryClassWhenMissing guards against the bug where an exported schema
+// graph, re-imported elsewhere, failed structural validation with "<entry> a <ChangeLogEntry>, which
+// is not declared as owl:Class" — nothing here ever asserted the class itself, only individuals of
+// it. `Add` must declare the class in its own update before (or alongside) writing the first entry.
+func TestAddDeclaresTheChangeLogEntryClassWhenMissing(t *testing.T) {
+	g := &fakeGraph{} // classDeclared defaults to false: the class does not exist yet
+	iri, err := svcWithoutClass(g).Add(context.Background(), Entry{Kind: "change", Summary: "x"}, "alice", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.asks) == 0 {
+		t.Fatal("never checked whether ChangeLogEntry is already declared")
+	}
+	classIRI := ns + "/schema#ChangeLogEntry"
+	for _, a := range g.asks {
+		if !strings.Contains(a, "<"+classIRI+"> a <http://www.w3.org/2002/07/owl#Class>") {
+			t.Errorf("ask = %q", a)
+		}
+	}
+	if len(g.updates) != 2 {
+		t.Fatalf("updates = %d, want the class declaration plus the entry insert", len(g.updates))
+	}
+	classUpdate := g.updates[0]
+	if !strings.Contains(classUpdate, "<"+classIRI+"> a <http://www.w3.org/2002/07/owl#Class>") ||
+		!strings.Contains(classUpdate, `<http://www.w3.org/2000/01/rdf-schema#label> "ChangeLogEntry"`) {
+		t.Errorf("class declaration update = %s", classUpdate)
+	}
+	if !strings.Contains(g.updates[1], "<"+iri+">") {
+		t.Errorf("entry update = %s", g.updates[1])
+	}
+}
+
+// TestAddSkipsTheClassDeclarationWhenAlreadyPresent confirms the declaration is only written once —
+// a save after the class already exists must not keep re-asserting it every time.
+func TestAddSkipsTheClassDeclarationWhenAlreadyPresent(t *testing.T) {
+	g := &fakeGraph{}
+	if _, err := svc(g).Add(context.Background(), Entry{Kind: "change", Summary: "x"}, "alice", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.updates) != 1 {
+		t.Fatalf("updates = %d, want only the entry insert", len(g.updates))
+	}
+}
+
+// svcWithoutClass is svc without forcing classDeclared to true, for the one test above that needs
+// the class-missing path.
+func svcWithoutClass(g *fakeGraph) *Service {
+	s := New(g, ns)
+	s.mint = func() string { return "T1" }
+	return s
 }
 
 func TestAddRejectsBadInput(t *testing.T) {
@@ -162,6 +224,12 @@ type bindingGraph struct {
 func (g *bindingGraph) Update(_ context.Context, u string) error {
 	g.updates = append(g.updates, u)
 	return nil
+}
+
+// Ask always reports the `ChangeLogEntry` class as already declared, so these tests' existing
+// update[0]/queries[0] indexing (the version lookup) stays unaffected by the class-existence check.
+func (g *bindingGraph) Ask(_ context.Context, _ string) (bool, error) {
+	return true, nil
 }
 
 func (g *bindingGraph) Select(_ context.Context, q string) (graphdb.SelectResult, error) {

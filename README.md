@@ -329,6 +329,26 @@ It has **no environment variable of its own** — like Graph Assistant, it piggy
 `conceptWriter: {enabled}`, which the app reads to gray the icon out with an explanatory tooltip when it's
 off. For the live check against a real `llm`/`compat` gateway, see `spec/ai-writer/RUNBOOK.md`.
 
+## AI-assisted competency questions
+
+On the Questions page, **Suggest questions** (next to the Question field) takes a pasted use-case or
+capability description plus whichever classes, properties and vocabulary concepts you've already checked in
+the elements picker, and returns three alternative plain-language questions grounded in them. **Draft the
+query** (next to the SPARQL field, once at least one element is checked and the query source is "Own
+SPARQL") returns one drafted SPARQL candidate built from the question's text, its expected-result shape and
+the real IRIs of the checked elements — never a guessed IRI — and flags any IRI in the result that isn't
+one of those as a non-blocking warning. Both actions only fill the open form; nothing is written to GraphDB,
+and no query is ever run automatically, until you review, optionally edit, and click the form's own Save.
+A saved question or query that still carries its AI-assist mark shows an "AI-assisted, unreviewed" badge on
+the Questions table, its report and the Overview dashboard's Questions tile, until a human edits and re-saves
+that field.
+
+It has **no environment variable of its own** — same piggyback on `TRANSLATION_PROVIDER` as the concept
+writer above: enabled whenever that's `llm` or `compat`, unavailable when it's unset or `deepl`. `GET /config`
+reports it as `questionWriter: {enabled}`, which the app reads to show both actions disabled with an
+explanatory tooltip when it's off. For the live check against a real `llm`/`compat` gateway, see
+`spec/competency-question-assistant/RUNBOOK.md`.
+
 ## App version
 
 The version shown at the bottom of the Settings menu is `version` in `app/package.json`, followed by

@@ -10,7 +10,12 @@ import {
 	CQ_SAVED_QUERY_PREDICATE_IRI,
 	CQ_RUN_CLASS_IRI,
 	CQ_RUN_OF_PREDICATE_IRI,
-	competencyQuestionIri
+	competencyQuestionIri,
+	AI_ASSIST_PREDICATE_IRI,
+	AI_ASSIST_FIELD_PREDICATE_IRI,
+	AI_ASSIST_LANG_PREDICATE_IRI,
+	AI_ASSIST_PROVIDER_PREDICATE_IRI,
+	AI_ASSIST_AT_PREDICATE_IRI
 } from '#lib/utils/iri.js';
 
 const DEFAULT_GRAPHS = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
@@ -168,6 +173,89 @@ describe('SparqlConnector — competency questions (STORY-317)', () => {
 		vi.stubGlobal('fetch', fn);
 		await new SparqlConnector('/api/sparql').askQuery('ASK { ?s ?p ?o }', { infer: false });
 		expect(JSON.parse(fn.mock.calls[0][1].body)).toEqual({ query: 'ASK { ?s ?p ?o }', infer: false });
+	});
+});
+
+describe('SparqlConnector — competency question AI-assist provenance (STORY-002)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	const iri = 'http://example.org/ns#Q1';
+	const marked: CompetencyQuestionDraft = {
+		...draft,
+		aiAssistMarks: [{ field: 'question', lang: '', provider: 'Claude', at: '2026-12-19T10:00:00Z' }]
+	};
+
+	it('insert writes the field value and its mark in one request', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await new SparqlConnector('/api/sparql').insertCompetencyQuestion(marked);
+
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('INSERT DATA');
+		expect(u).toContain(`<${AI_ASSIST_PREDICATE_IRI}>`);
+		expect(u).toContain(`<${AI_ASSIST_FIELD_PREDICATE_IRI}> "question"`);
+		expect(u).toContain(`<${AI_ASSIST_LANG_PREDICATE_IRI}> ""`);
+		expect(u).toContain(`<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "Claude"`);
+		expect(u).toContain(`<${AI_ASSIST_AT_PREDICATE_IRI}> "2026-12-19T10:00:00Z"^^xsd:dateTime`);
+	});
+
+	it('update with a draft that omits the mark removes it — the clear pattern is present even with no fresh mark', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await new SparqlConnector('/api/sparql').updateCompetencyQuestion(iri, draft);
+
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain(`<${iri}> <${AI_ASSIST_PREDICATE_IRI}> ?bn`);
+		expect(u).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "question"`);
+		expect(u).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "query"`);
+		// no fresh mark insert when the draft carries none
+		expect(u.match(new RegExp(AI_ASSIST_PROVIDER_PREDICATE_IRI, 'g'))).toBeNull();
+	});
+
+	it('update with the same mark present produces exactly one mark blank node afterward, not two', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await new SparqlConnector('/api/sparql').updateCompetencyQuestion(iri, marked);
+
+		expect(updates).toHaveLength(1);
+		const u = updates[0];
+		// clear-then-insert: the unconditional clear plus the per-field markAiAssistedOps' own clear
+		expect(u).toContain('DELETE WHERE');
+		expect(u).toContain('INSERT DATA');
+		expect(u.match(new RegExp(AI_ASSIST_PROVIDER_PREDICATE_IRI, 'g'))).toHaveLength(1);
+	});
+
+	it('fetch populates aiAssistMarks with the correct field/provider/at and empty lang', async () => {
+		const row = {
+			q: { value: iri },
+			label: { value: 'Which?' },
+			expected: { value: 'true' },
+			text: { value: 'ASK { ?s ?p ?o }' },
+			owner: { value: 'Ada' },
+			reviewed: { value: '2026-11-01' },
+			aiField: { value: 'question' },
+			aiLang: { value: '' },
+			aiProvider: { value: 'Claude' },
+			aiAt: { value: '2026-12-19T10:00:00Z' }
+		};
+		const { fn } = mockFetch({ bindings: [row] });
+		vi.stubGlobal('fetch', fn);
+		const result = await new SparqlConnector('/api/sparql').fetchCompetencyQuestions();
+
+		expect(result[0].aiAssistMarks).toEqual([{ field: 'question', lang: '', provider: 'Claude', at: '2026-12-19T10:00:00Z' }]);
+	});
+
+	it('delete leaves no blank-node triples behind for a marked question', async () => {
+		const { fn, updates } = mockFetch();
+		vi.stubGlobal('fetch', fn);
+		await new SparqlConnector('/api/sparql').deleteCompetencyQuestion(iri);
+
+		expect(updates[0]).toContain(`<${iri}> <${AI_ASSIST_PREDICATE_IRI}> ?bn`);
+		expect(updates[0]).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "question"`);
+		expect(updates[0]).toContain(`?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "query"`);
+		expect(updates[0]).toContain('?bn ?p ?o');
 	});
 });
 

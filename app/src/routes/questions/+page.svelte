@@ -9,17 +9,23 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import {
 		competencyElementOptions,
+		conceptElementLabel,
 		type CompetencyQuestion,
 		type CompetencyQuestionDraft,
 		type CompetencyQuestionRun
 	} from '#lib/services/competency-question.js';
+	import { primaryText } from '#lib/services/skos-concept.js';
+	import { isAiAssisted } from '#lib/services/ai-assist-mark.js';
+	import { QUESTION_WRITER_ENABLED } from '#lib/config.js';
 	import { buildReportRows } from '#lib/services/competency-question-report.js';
 	import {
 		connectorRunnerDeps,
 		runAllCompetencyQuestions,
 		runCompetencyQuestion
 	} from '#lib/services/competency-question-runner.js';
+	import { CONCEPT_OPTION_LIMIT } from '#lib/services/concept-value-options.js';
 	import { sparqlConnector } from '#lib/services/sparql-connector.js';
+	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
 	import { savedQueriesStore } from '#lib/stores/saved-queries-store.svelte.js';
 	import { schemaStore } from '#lib/stores/schema-store.js';
 
@@ -27,7 +33,12 @@
 	let runs = $state<CompetencyQuestionRun[]>([]);
 	let runningIri = $state<string | null>(null);
 	let runningAll = $state(false);
-	let elements = $state<{ iri: string; label: string }[]>([]);
+	let elements = $state<{ iri: string; label: string; namespaceBaseIri: string }[]>([]);
+	/** Set when the vocabulary has more concepts than `fetchConcepts`' cap (STORY-003). */
+	let conceptsHasMore = $state(false);
+	/** A checked concept's definition, keyed by IRI, for the assist actions' grounding context
+	 *  (competency-question-assistant STORY-011/012). */
+	let conceptDefinitions = $state<Record<string, string>>({});
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	/** `null` = closed, `'new'` = adding, otherwise the question being edited. */
@@ -35,6 +46,8 @@
 	let confirmingDelete = $state<string | null>(null);
 
 	const savedQueries = $derived(savedQueriesStore.items.map((q) => ({ iri: q.iri, label: q.label })));
+	/** For the elements picker's namespace filter: every namespace, named by its prefix. */
+	const namespaces = $derived(namespaceStore.namespaces.map((n) => ({ iri: n.baseIri, label: n.prefix })));
 	const reportRows = $derived(buildReportRows(questions, runs));
 	const labels = $derived(new Map(elements.map((e) => [e.iri, e.label])));
 
@@ -51,11 +64,26 @@
 				sparqlConnector.fetchCompetencyQuestions(),
 				sparqlConnector.fetchCompetencyQuestionRuns(),
 				schemaStore.ensureLoaded('schema'),
-				savedQueriesStore.load(page.data.user ? { sub: page.data.user.sub, displayName: page.data.user.displayName } : null)
+				savedQueriesStore.load(page.data.user ? { sub: page.data.user.sub, displayName: page.data.user.displayName } : null),
+				namespaceStore.ensureLoaded()
 			]);
 			runs = loadedRuns;
 			questions = loaded.sort((a, b) => a.question.localeCompare(b.question));
-			elements = competencyElementOptions(schema);
+			const vocabBaseIris = namespaceStore.namespaces.filter((n) => n.vocabulary).map((n) => n.baseIri);
+			let concepts: { iri: string; label: string; namespaceBaseIri: string }[] = [];
+			conceptsHasMore = false;
+			conceptDefinitions = {};
+			if (vocabBaseIris.length > 0) {
+				const { concepts: fetched, hasMore } = await sparqlConnector.fetchConcepts(vocabBaseIris, { limit: CONCEPT_OPTION_LIMIT });
+				// At most one namespace is ever flagged `vocabulary` (CLAUDE.md), so every fetched concept
+				// belongs to this single vocabBaseIris[0].
+				concepts = fetched.map((c) => ({ iri: c.iri, label: conceptElementLabel(c), namespaceBaseIri: vocabBaseIris[0] }));
+				conceptsHasMore = hasMore;
+				conceptDefinitions = Object.fromEntries(
+					fetched.map((c) => [c.iri, primaryText(c.definitions)]).filter(([, text]) => text !== '')
+				);
+			}
+			elements = competencyElementOptions(schema, concepts);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load the competency questions';
 		} finally {
@@ -157,7 +185,12 @@
 			<tbody>
 				{#each questions as q (q.iri)}
 					<tr>
-						<td>{q.question}</td>
+						<td>
+							{q.question}
+							{#if isAiAssisted(q, 'question', '')}
+								<span class="ai-badge" data-testid="ai-badge-question" title="Drafted with AI assistance; not yet confirmed by a human" aria-label="Drafted with AI assistance; not yet confirmed by a human">AI-assisted</span>
+							{/if}
+						</td>
 						<td class="mono">{q.expected.kind === 'ask' ? `ASK ${q.expected.value}` : q.expected.kind === 'minRows' ? `≥ ${q.expected.count} rows` : `${q.expected.values.length} values`}</td>
 						<td>{q.linkedElements.map(labelOf).join(', ')}</td>
 						<td>{q.owner}</td>
@@ -186,10 +219,16 @@
 	dismissible={false}
 >
 	{#if editing !== null}
+		{#if conceptsHasMore}
+			<p class="hint">Showing the first {CONCEPT_OPTION_LIMIT} concepts</p>
+		{/if}
 		<CompetencyQuestionForm
 			initial={editing === 'new' ? undefined : editing}
 			{elements}
+			{namespaces}
 			{savedQueries}
+			{conceptDefinitions}
+			questionWriterEnabled={QUESTION_WRITER_ENABLED}
 			onSave={save}
 			onCancel={() => (editing = null)}
 		/>
@@ -276,7 +315,21 @@
 	.empty {
 		color: var(--color-text-muted, inherit);
 	}
+	.hint {
+		margin: 0 0 0.5rem;
+		font-size: 0.8rem;
+		opacity: 0.7;
+	}
 	.danger {
 		color: var(--color-error);
+	}
+	.ai-badge {
+		display: inline-block;
+		margin-left: 0.4rem;
+		padding: 0 0.4rem;
+		border-radius: 4px;
+		font-size: 0.8rem;
+		border: 1px solid var(--color-accent);
+		color: var(--color-accent);
 	}
 </style>

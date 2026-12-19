@@ -22,6 +22,9 @@
 		<li data-testid="questions-failing">Failing: <strong>{model.failing}</strong></li>
 		<li data-testid="questions-notrun">Not run: <strong>{model.notRun}</strong></li>
 		<li data-testid="questions-unlinked">Not linked to the model: <strong>{model.unlinked}</strong></li>
+		<li data-testid="questions-unreviewed">
+			<a href={model.href}>AI-assisted, unreviewed: <strong>{model.unreviewed}</strong></a>
+		</li>
 	</ul>
 {/if}
 

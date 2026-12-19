@@ -48,4 +48,12 @@ describe('questionsTileModel (STORY-472)', () => {
 	it('has zeroes without questions', () => {
 		expect(questionsTileModel([], [])).toMatchObject({ total: 0, passing: 0, failing: 0, notRun: 0, unlinked: 0 });
 	});
+
+	it('counts questions with at least one AI-assist mark as unreviewed (STORY-013)', () => {
+		const withMark = { ...q('e'), aiAssistMarks: [{ field: 'question', lang: '', provider: 'p', at: '2026-01-01T00:00:00Z' }] };
+		const withQueryMark = { ...q('f'), aiAssistMarks: [{ field: 'query', lang: '', provider: 'p', at: '2026-01-01T00:00:00Z' }] };
+		const withoutMark = q('g');
+		const m = questionsTileModel([withMark, withQueryMark, withoutMark], []);
+		expect(m.unreviewed).toBe(2);
+	});
 });

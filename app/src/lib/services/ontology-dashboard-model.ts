@@ -49,6 +49,8 @@ export interface QuestionsTileModel {
 	notRun: number;
 	/** Questions linked to no class, property or concept. */
 	unlinked: number;
+	/** Questions carrying at least one unreviewed AI-assist mark (competency-question-assistant STORY-013). */
+	unreviewed: number;
 	href: string;
 }
 
@@ -62,6 +64,7 @@ export function questionsTileModel(questions: CompetencyQuestion[], runs: Compet
 		failing,
 		notRun: rows.filter((r) => !r.latest).length,
 		unlinked: unlinkedQuestionCount(questions),
+		unreviewed: questions.filter((q) => (q.aiAssistMarks ?? []).length > 0).length,
 		href: appUrl('/questions')
 	};
 }

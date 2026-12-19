@@ -2,6 +2,9 @@
 	/** Result of the last run of every competency question, with a pass/fail strip of the stored
 	 *  history (ontology-pipeline STORY-318). Running is the page's job; this only shows and asks. */
 	import type { ReportRow } from '#lib/services/competency-question-report.js';
+	import { isAiAssisted } from '#lib/services/ai-assist-mark.js';
+
+	const AI_ASSIST_TITLE = 'Drafted with AI assistance; not yet confirmed by a human';
 
 	interface Props {
 		rows: ReportRow[];
@@ -44,7 +47,12 @@
 			<tbody>
 				{#each rows as row (row.question.iri)}
 					<tr>
-						<td>{row.question.question}</td>
+						<td>
+							{row.question.question}
+							{#if isAiAssisted(row.question, 'question', '')}
+								<span class="ai-badge" data-testid="ai-badge-question" title={AI_ASSIST_TITLE} aria-label={AI_ASSIST_TITLE}>AI-assisted</span>
+							{/if}
+						</td>
 						<td>
 							{#if row.latest}
 								<span class="badge {row.latest.outcome}">{LABEL[row.latest.outcome]}</span>
@@ -52,6 +60,9 @@
 								{#if row.latest.message}<div class="message">{row.latest.message}</div>{/if}
 							{:else}
 								<span class="badge none">Not run</span>
+							{/if}
+							{#if isAiAssisted(row.question, 'query', '')}
+								<span class="ai-badge" data-testid="ai-badge-query" title={AI_ASSIST_TITLE} aria-label={AI_ASSIST_TITLE}>AI-assisted query</span>
 							{/if}
 						</td>
 						<td>{row.latest?.actual ?? ''}</td>
@@ -125,6 +136,15 @@
 	}
 	.badge.none {
 		color: var(--color-text-muted, inherit);
+	}
+	.ai-badge {
+		display: inline-block;
+		margin-left: 0.4rem;
+		padding: 0 0.4rem;
+		border-radius: 4px;
+		font-size: 0.8rem;
+		border: 1px solid var(--color-accent);
+		color: var(--color-accent);
 	}
 	.message {
 		color: var(--color-error);

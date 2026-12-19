@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FetchedSchema } from './sparql-connector.js';
 import {
 	competencyElementOptions,
+	conceptElementLabel,
 	evaluateCompetencyQuestion,
 	isRegression,
 	stripRunHistory,
@@ -90,16 +91,67 @@ describe('validateCompetencyQuestion', () => {
 describe('competencyElementOptions', () => {
 	it('lists classes and both property kinds once each, sorted by label with a kind suffix', () => {
 		const schema = {
-			classes: [{ iri: 'http://e/B', label: 'Beta' }, { iri: 'http://e/A', label: 'Alpha' }],
-			datatypeProperties: [{ iri: 'http://e/p', label: 'name' }],
-			objectProperties: [{ iri: 'http://e/p', label: 'name' }, { iri: 'http://e/o', label: 'holds' }]
+			classes: [{ iri: 'http://e/B', label: 'Beta', namespaceBaseIri: 'http://ns' }, { iri: 'http://e/A', label: 'Alpha', namespaceBaseIri: 'http://ns' }],
+			datatypeProperties: [{ iri: 'http://e/p', label: 'name', namespaceBaseIri: 'http://ns' }],
+			objectProperties: [{ iri: 'http://e/p', label: 'name', namespaceBaseIri: 'http://ns' }, { iri: 'http://e/o', label: 'holds', namespaceBaseIri: 'http://ns' }]
 		} as unknown as FetchedSchema;
 		expect(competencyElementOptions(schema)).toEqual([
-			{ iri: 'http://e/A', label: 'Alpha (class)' },
-			{ iri: 'http://e/B', label: 'Beta (class)' },
-			{ iri: 'http://e/o', label: 'holds (relation)' },
-			{ iri: 'http://e/p', label: 'name (attribute)' }
+			{ iri: 'http://e/A', label: 'Alpha (class)', namespaceBaseIri: 'http://ns' },
+			{ iri: 'http://e/B', label: 'Beta (class)', namespaceBaseIri: 'http://ns' },
+			{ iri: 'http://e/o', label: 'holds (relation)', namespaceBaseIri: 'http://ns' },
+			{ iri: 'http://e/p', label: 'name (attribute)', namespaceBaseIri: 'http://ns' }
 		]);
+	});
+
+	it('includes concepts labeled (concept), sorted and deduplicated alongside classes/properties (STORY-003)', () => {
+		const schema = {
+			classes: [{ iri: 'http://e/B', label: 'Beta', namespaceBaseIri: 'http://ns' }],
+			datatypeProperties: [],
+			objectProperties: []
+		} as unknown as FetchedSchema;
+		const concepts = [
+			{ iri: 'http://e/c2', label: 'Zeta', namespaceBaseIri: 'http://vocab' },
+			{ iri: 'http://e/c1', label: 'Alpha', namespaceBaseIri: 'http://vocab' }
+		];
+		expect(competencyElementOptions(schema, concepts)).toEqual([
+			{ iri: 'http://e/c1', label: 'Alpha (concept)', namespaceBaseIri: 'http://vocab' },
+			{ iri: 'http://e/B', label: 'Beta (class)', namespaceBaseIri: 'http://ns' },
+			{ iri: 'http://e/c2', label: 'Zeta (concept)', namespaceBaseIri: 'http://vocab' }
+		]);
+	});
+
+	it('called with no concepts argument behaves exactly as before (backward compatible default)', () => {
+		const schema = {
+			classes: [{ iri: 'http://e/B', label: 'Beta', namespaceBaseIri: 'http://ns' }],
+			datatypeProperties: [],
+			objectProperties: []
+		} as unknown as FetchedSchema;
+		expect(competencyElementOptions(schema)).toEqual([{ iri: 'http://e/B', label: 'Beta (class)', namespaceBaseIri: 'http://ns' }]);
+	});
+
+	it('carries each element\'s owning namespace through, for a namespace filter (competency-question-assistant follow-up)', () => {
+		const schema = {
+			classes: [
+				{ iri: 'http://e/A', label: 'Alpha', namespaceBaseIri: 'http://ns1' },
+				{ iri: 'http://e/B', label: 'Beta', namespaceBaseIri: 'http://ns2' }
+			],
+			datatypeProperties: [],
+			objectProperties: []
+		} as unknown as FetchedSchema;
+		const options = competencyElementOptions(schema);
+		expect(options.find((o) => o.iri === 'http://e/A')?.namespaceBaseIri).toBe('http://ns1');
+		expect(options.find((o) => o.iri === 'http://e/B')?.namespaceBaseIri).toBe('http://ns2');
+	});
+});
+
+describe('conceptElementLabel (STORY-003)', () => {
+	it('uses the preferred label when present', () => {
+		expect(conceptElementLabel({ iri: 'http://e/c1', prefLabels: [{ text: 'Bank', lang: 'en' }] })).toBe('Bank');
+	});
+
+	it('falls back to the IRI local name when there is no label', () => {
+		expect(conceptElementLabel({ iri: 'http://e/c1#Bank', prefLabels: [] })).toBe('Bank');
+		expect(conceptElementLabel({ iri: 'http://e/c1#Bank', prefLabels: [{ text: '  ', lang: 'en' }] })).toBe('Bank');
 	});
 });
 

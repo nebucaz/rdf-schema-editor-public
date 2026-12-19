@@ -51,6 +51,7 @@ export type RuntimeConfigResult =
 			translationEnabled: boolean;
 			assistantEnabled: boolean;
 			conceptWriterEnabled: boolean;
+			questionWriterEnabled: boolean;
 	  }
 	| { ok: false; message: string };
 
@@ -68,6 +69,7 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			translation?: { enabled?: unknown } | null;
 			assistant?: { enabled?: unknown } | null;
 			conceptWriter?: { enabled?: unknown } | null;
+			questionWriter?: { enabled?: unknown } | null;
 		};
 		if (typeof body.defaultNamespaceBaseIri !== 'string' || !body.defaultNamespaceBaseIri) {
 			return { ok: false, message: `GET ${url} returned no defaultNamespaceBaseIri` };
@@ -88,7 +90,8 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			},
 			translationEnabled: body.translation?.enabled === true,
 			assistantEnabled: body.assistant?.enabled === true,
-			conceptWriterEnabled: body.conceptWriter?.enabled === true
+			conceptWriterEnabled: body.conceptWriter?.enabled === true,
+			questionWriterEnabled: body.questionWriter?.enabled === true
 		};
 	} catch (e) {
 		return { ok: false, message: e instanceof Error ? e.message : String(e) };
@@ -118,6 +121,10 @@ export const ASSISTANT_ENABLED: boolean = loaded?.ok ? loaded.assistantEnabled :
 
 /** Whether the AI concept writer is configured (`POST /api/conceptwriter/generate`); false until loaded and in tests/builds. */
 export const CONCEPT_WRITER_ENABLED: boolean = loaded?.ok ? loaded.conceptWriterEnabled : false;
+
+/** Whether the AI competency-question writer is configured (`POST /api/questionwriter/generate-questions`,
+ *  `POST /api/questionwriter/generate-query`); false until loaded and in tests/builds. */
+export const QUESTION_WRITER_ENABLED: boolean = loaded?.ok ? loaded.questionWriterEnabled : false;
 
 /**
  * The default (pre-existing, backend-configured) namespace's base IRI — the single seed value every

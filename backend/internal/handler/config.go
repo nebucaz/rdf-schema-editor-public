@@ -18,6 +18,7 @@ type ConfigHandler struct {
 	translation             TranslationPublic
 	assistant               AssistantPublic
 	conceptWriter           ConceptWriterPublic
+	questionWriter          QuestionWriterPublic
 }
 
 // TranslationPublic is the part of the translation settings the UI may see: whether a provider is
@@ -59,6 +60,20 @@ func (h *ConfigHandler) WithConceptWriter(p ConceptWriterPublic) *ConfigHandler 
 	return h
 }
 
+// QuestionWriterPublic is the part of the AI-assisted competency-question settings the UI may see:
+// whether the provider is configured at all (translation.Settings.Enabled() && Provider !=
+// ProviderDeepL, identical formula to ConceptWriterPublic/AssistantPublic). No provider name, no
+// key — just enough for the UI to gray itself out.
+type QuestionWriterPublic struct {
+	Enabled bool `json:"enabled"`
+}
+
+// WithQuestionWriter sets the questionWriter block of the reply; without it the feature reads as off.
+func (h *ConfigHandler) WithQuestionWriter(p QuestionWriterPublic) *ConfigHandler {
+	h.questionWriter = p
+	return h
+}
+
 // ServiceNowPublic is the part of the ServiceNow settings the UI may see: whether the integration exists,
 // its display name, the bulk cap and whether automatic sync runs. No URL, credential or table.
 type ServiceNowPublic struct {
@@ -86,8 +101,8 @@ func NewConfigHandler(cfg config.Config) *ConfigHandler {
 
 // Get replies `{"defaultNamespaceBaseIri", "devLoginEnabled", "issueTracker": {"name", "enabled"},
 // "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"}, "translation": {"enabled"},
-// "assistant": {"enabled"}, "conceptWriter": {"enabled"}}`. The tracker URL template itself is
-// never exposed.
+// "assistant": {"enabled"}, "conceptWriter": {"enabled"}, "questionWriter": {"enabled"}}`. The
+// tracker URL template itself is never exposed.
 func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -98,5 +113,6 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"translation":             h.translation,
 		"assistant":               h.assistant,
 		"conceptWriter":           h.conceptWriter,
+		"questionWriter":          h.questionWriter,
 	})
 }

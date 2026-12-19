@@ -24,6 +24,8 @@ import (
 
 const (
 	owlVersionInfo = "http://www.w3.org/2002/07/owl#versionInfo"
+	owlClass       = "http://www.w3.org/2002/07/owl#Class"
+	rdfsLabel      = "http://www.w3.org/2000/01/rdf-schema#label"
 	xsdDateTime    = "http://www.w3.org/2001/XMLSchema#dateTime"
 	maxSummary     = 500
 	maxRationale   = 2000
@@ -33,6 +35,7 @@ const (
 
 // Graph is the slice of the GraphDB client the service uses; *graphdb.Client satisfies it.
 type Graph interface {
+	Ask(ctx context.Context, query string) (bool, error)
 	Select(ctx context.Context, query string) (graphdb.SelectResult, error)
 	Update(ctx context.Context, update string) error
 }
@@ -161,10 +164,35 @@ func validate(e Entry) error {
 
 func lit(v string) string { return `"` + sparqlsafe.EscapeString(v) + `"` }
 
+// classExists reports whether iri is already declared `a owl:Class` in the schema graph.
+func (s *Service) classExists(ctx context.Context, iri string) (bool, error) {
+	return s.graph.Ask(ctx, fmt.Sprintf("ASK FROM <%s> { <%s> a <%s> }", s.schema, iri, owlClass))
+}
+
+// ensureChangeLogEntryClass idempotently declares `ChangeLogEntry` as an `owl:Class` in the default
+// namespace's `/schema` graph, mirroring `SharedQueryHandler.ensureClass`/`annotations.ensureClasses`'s
+// identical pattern. Without this, `Add` only ever asserts `<entry> a <ChangeLogEntry>` on each
+// individual entry and never the class itself, so an export of the schema graph re-imported elsewhere
+// fails structural validation ("... which is not declared as owl:Class") even though every entry it
+// contains is perfectly well-formed.
+func (s *Service) ensureChangeLogEntryClass(ctx context.Context) error {
+	iri := s.schemaN + "ChangeLogEntry"
+	exists, err := s.classExists(ctx, iri)
+	if err != nil || exists {
+		return err
+	}
+	return s.graph.Update(ctx, fmt.Sprintf(
+		`INSERT DATA { GRAPH <%s> { <%s> a <%s> ; <%s> "ChangeLogEntry" . } }`,
+		s.schema, iri, owlClass, rdfsLabel))
+}
+
 // Add stores the entry and returns its IRI. A release also replaces the namespace's version, in the
 // same update. Everything is validated before the update is sent.
 func (s *Service) Add(ctx context.Context, e Entry, changedBy, changedAt string) (string, error) {
 	if err := validate(e); err != nil {
+		return "", err
+	}
+	if err := s.ensureChangeLogEntryClass(ctx); err != nil {
 		return "", err
 	}
 	if e.Kind == "change" && e.Version == "" {

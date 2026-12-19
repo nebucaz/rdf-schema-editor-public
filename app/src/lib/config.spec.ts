@@ -94,7 +94,7 @@ describe('loadRuntimeConfig (static-frontend STORY-011)', () => {
 		const result = await loadRuntimeConfig(
 			respond({ defaultNamespaceBaseIri: 'http://example.org/ns/schema#', devLoginEnabled: true })
 		);
-		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false, conceptWriterEnabled: false });
+		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false, conceptWriterEnabled: false, questionWriterEnabled: false });
 	});
 
 	it('reports a failed request as an error', async () => {
@@ -206,5 +206,26 @@ describe('concept writer config (ai-writer STORY-007)', () => {
 	it('exposes CONCEPT_WRITER_ENABLED as off in tests', async () => {
 		const { CONCEPT_WRITER_ENABLED } = await import('./config');
 		expect(CONCEPT_WRITER_ENABLED).toBe(false);
+	});
+});
+
+describe('question writer config (competency-question-assistant STORY-009)', () => {
+	it('reads questionWriter.enabled from /api/config and treats its absence as off', async () => {
+		const { loadRuntimeConfig } = await import('./config');
+		const reply = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+		const base = { defaultNamespaceBaseIri: 'http://x/ns', devLoginEnabled: false };
+		expect(await loadRuntimeConfig(reply({ ...base, questionWriter: { enabled: true } }))).toMatchObject({
+			ok: true,
+			questionWriterEnabled: true
+		});
+		expect(await loadRuntimeConfig(reply(base))).toMatchObject({ ok: true, questionWriterEnabled: false });
+		expect(await loadRuntimeConfig(reply({ ...base, questionWriter: { enabled: 'yes' } }))).toMatchObject({
+			questionWriterEnabled: false
+		});
+	});
+
+	it('exposes QUESTION_WRITER_ENABLED as off in tests', async () => {
+		const { QUESTION_WRITER_ENABLED } = await import('./config');
+		expect(QUESTION_WRITER_ENABLED).toBe(false);
 	});
 });

@@ -5,6 +5,9 @@
  */
 
 import type { FetchedSchema } from './sparql-connector.js';
+import type { AiAssistMark } from './ai-assist-mark.js';
+import { primaryText, type LangText } from './skos-concept.js';
+import { extractLocalName } from '#lib/utils/iri.js';
 
 export type ExpectedResult =
 	| { kind: 'ask'; value: boolean }
@@ -22,6 +25,10 @@ export interface CompetencyQuestionDraft {
 	owner: string;
 	/** `YYYY-MM-DD` or empty. */
 	lastReviewed: string;
+	/** AI-assist provenance (competency-question-assistant STORY-002): one entry per markable field
+	 *  (`'question'` or `'query'`, `lang` always `''`) still unreviewed since it was drafted by the
+	 *  question writer; absent or missing an entry means no mark for that field. */
+	aiAssistMarks?: AiAssistMark[];
 }
 
 export interface CompetencyQuestion extends CompetencyQuestionDraft {
@@ -87,21 +94,35 @@ export function validateCompetencyQuestion(draft: CompetencyQuestionDraft): stri
 	return errors;
 }
 
-/** Classes and properties of the loaded schema as `{iri, label}` choices for linking, once per IRI. */
-export function competencyElementOptions(schema: FetchedSchema): { iri: string; label: string }[] {
+/** Classes, properties and (STORY-003) vocabulary concepts as `{iri, label, namespaceBaseIri}`
+ *  choices for linking, once per IRI. `namespaceBaseIri` is carried through for the elements
+ *  picker's namespace filter (competency-question-assistant follow-up). `concepts` defaults to
+ *  `[]` so every existing caller behaves exactly as before. */
+export function competencyElementOptions(
+	schema: FetchedSchema,
+	concepts: { iri: string; label: string; namespaceBaseIri: string }[] = []
+): { iri: string; label: string; namespaceBaseIri: string }[] {
 	const seen = new Set<string>();
-	const out: { iri: string; label: string }[] = [];
-	const add = (items: { iri: string; label: string }[], kind: string) => {
-		for (const { iri, label } of items) {
+	const out: { iri: string; label: string; namespaceBaseIri: string }[] = [];
+	const add = (items: { iri: string; label: string; namespaceBaseIri: string }[], kind: string) => {
+		for (const { iri, label, namespaceBaseIri } of items) {
 			if (seen.has(iri)) continue;
 			seen.add(iri);
-			out.push({ iri, label: `${label} (${kind})` });
+			out.push({ iri, label: `${label} (${kind})`, namespaceBaseIri });
 		}
 	};
 	add(schema.classes, 'class');
 	add(schema.datatypeProperties, 'attribute');
 	add(schema.objectProperties, 'relation');
+	add(concepts, 'concept');
 	return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** A concept's label for the elements picker and `labelOf()` (STORY-003): its preferred label,
+ *  falling back to the IRI's local name — the same fallback `schemeDisplayName` and other vocabulary
+ *  call sites already use when a concept or scheme has no label. */
+export function conceptElementLabel(c: { iri: string; prefLabels: LangText[] }): string {
+	return primaryText(c.prefLabels) || extractLocalName(c.iri);
 }
 
 export type RunOutcome = 'pass' | 'fail' | 'error';

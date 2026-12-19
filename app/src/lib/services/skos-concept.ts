@@ -5,6 +5,10 @@
 
 import { isWellFormedIri } from '#lib/utils/iri.js';
 import type { SchemeMetadata } from './scheme-metadata';
+import type { AiAssistMark } from './ai-assist-mark.js';
+
+export type { AiAssistMark } from './ai-assist-mark.js';
+export { isAiAssisted } from './ai-assist-mark.js';
 
 export const CONCEPT_STATUSES = ['proposed', 'approved', 'active', 'deprecated', 'retired'] as const;
 export type ConceptStatus = (typeof CONCEPT_STATUSES)[number];
@@ -119,22 +123,9 @@ export interface TranslationMark {
 	at: string;
 }
 
-/** One `rse:aiAssist` blank node read off a concept. */
-export interface AiAssistMark {
-	field: string;
-	lang: string;
-	provider: string;
-	at: string;
-}
-
 /** Whether `field`/`lang` on `concept` carries an unreviewed machine-translation mark. */
 export function isMachineTranslated(concept: Pick<Concept, 'translationMarks'>, field: string, lang: string): boolean {
 	return (concept.translationMarks ?? []).some((m) => m.field === field && m.lang === lang);
-}
-
-/** Whether `field`/`lang` on `concept` carries an unreviewed AI-assist mark. */
-export function isAiAssisted(concept: Pick<Concept, 'aiAssistMarks'>, field: string, lang: string): boolean {
-	return (concept.aiAssistMarks ?? []).some((m) => m.field === field && m.lang === lang);
 }
 
 /** The lifecycle moves one step forward; nothing goes back and retired is final. */

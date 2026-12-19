@@ -12,6 +12,7 @@ import {
 	type CompetencyQuestionRun,
 	type RunOutcome
 } from './competency-question';
+import type { AiAssistMark } from './ai-assist-mark';
 import type { BackfillWrite } from './concept-backfill';
 import type { TranslatableField } from './translate-concept';
 import {
@@ -6541,7 +6542,7 @@ export class SparqlConnector {
 		const mark = options?.markTranslated;
 		const markOp = mark ? ` ;\n${this.markConceptTranslatedOps(vocab, iri, mark.field, mark.lang, mark.provider, mark.at)}` : '';
 		const aiMark = options?.markAiAssisted;
-		const aiMarkOp = aiMark ? ` ;\n${this.markConceptAiAssistedOps(vocab, iri, aiMark.field, aiMark.lang, aiMark.provider, aiMark.at)}` : '';
+		const aiMarkOp = aiMark ? ` ;\n${this.markAiAssistedOps(vocab, iri, aiMark.field, aiMark.lang, aiMark.provider, aiMark.at)}` : '';
 		await this.executeUpdate(`${PREFIXES} ${replace}${markOp}${aiMarkOp} ;\n${this.touchSchemeOfConcept(vocab, iri)}`);
 	}
 
@@ -6613,40 +6614,56 @@ export class SparqlConnector {
 		await this.executeUpdate(`${PREFIXES} ${this.markConceptTranslatedOps(vocab, conceptIri, field, lang, provider, at)}`);
 	}
 
-	/** `DELETE WHERE` for the AI-assist provenance blank node (if any) of this `(field, lang)` pair —
-	 *  a direct structural mirror of `clearConceptTranslationMarkOp`, under the `AI_ASSIST_*`
-	 *  predicates (ai-writer STORY-005). */
-	private clearConceptAiAssistMarkOp(vocab: string, conceptIri: string, field: string, lang: string): string {
-		const pattern = `<${conceptIri}> <${AI_ASSIST_PREDICATE_IRI}> ?bn . ?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" . ?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" . ?bn ?p ?o .`;
-		return `DELETE WHERE { ${inGraph(pattern, vocab)} }`;
+	/** `DELETE WHERE` for the AI-assist provenance blank node (if any) of this `(field, lang)` pair on
+	 *  `subjectIri`, in `graph` — a direct structural mirror of `clearConceptTranslationMarkOp`, under
+	 *  the subject-agnostic `AI_ASSIST_*` predicates (ai-writer STORY-005; generalized in STORY-001). */
+	private clearAiAssistMarkOp(graph: string, subjectIri: string, field: string, lang: string): string {
+		const pattern = `<${subjectIri}> <${AI_ASSIST_PREDICATE_IRI}> ?bn . ?bn <${AI_ASSIST_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" . ?bn <${AI_ASSIST_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" . ?bn ?p ?o .`;
+		return `DELETE WHERE { ${inGraph(pattern, graph)} }`;
 	}
 
-	/** Removes the AI-assist provenance mark (if any) for `(field, lang)` on `conceptIri` — called
-	 *  whenever a human edits that value again through the ordinary `ConceptForm` save path, so a
-	 *  saved value is either "AI-assisted, unreviewed-since" or carries no provenance node at all. */
-	async clearConceptAiAssistMark(coreBaseIri: string, conceptIri: string, field: string, lang: string): Promise<void> {
-		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
-		const vocab = this.vocabGraph(coreBaseIri);
-		await this.executeUpdate(`${PREFIXES} ${this.clearConceptAiAssistMarkOp(vocab, conceptIri, field, lang)}`);
+	/** Removes the AI-assist provenance mark (if any) for `(field, lang)` on `subjectIri` in `graph` —
+	 *  any subject, any graph (STORY-001); called whenever a human edits that value again through the
+	 *  subject's own save path, so a saved value is either "AI-assisted, unreviewed-since" or carries
+	 *  no provenance node at all. */
+	async clearAiAssistMark(graph: string, subjectIri: string, field: string, lang: string): Promise<void> {
+		this.assertSafeSparqlIri(subjectIri, 'subject IRI');
+		await this.executeUpdate(`${PREFIXES} ${this.clearAiAssistMarkOp(graph, subjectIri, field, lang)}`);
 	}
 
 	/** The two operations (clear any existing mark for the pair, then insert the new one) that record
-	 *  `(field, lang)` on `conceptIri` as AI-assisted — the op-builder behind both the standalone
-	 *  `markConceptAiAssisted` and `updateConcept`'s `markAiAssisted` option, mirroring
-	 *  `markConceptTranslatedOps` under its own `AI_ASSIST_*` predicates. */
-	private markConceptAiAssistedOps(vocab: string, conceptIri: string, field: string, lang: string, provider: string, at: string): string {
-		const clear = this.clearConceptAiAssistMarkOp(vocab, conceptIri, field, lang);
-		const mark = `<${conceptIri}> <${AI_ASSIST_PREDICATE_IRI}> [
+	 *  `(field, lang)` on `subjectIri` in `graph` as AI-assisted — the op-builder behind both the
+	 *  standalone `markAiAssisted` and `updateConcept`'s `markAiAssisted` option, mirroring
+	 *  `markConceptTranslatedOps` under its own `AI_ASSIST_*` predicates, for any subject/graph
+	 *  (STORY-001). */
+	private markAiAssistedOps(graph: string, subjectIri: string, field: string, lang: string, provider: string, at: string): string {
+		const clear = this.clearAiAssistMarkOp(graph, subjectIri, field, lang);
+		const mark = `<${subjectIri}> <${AI_ASSIST_PREDICATE_IRI}> [
 			<${AI_ASSIST_FIELD_PREDICATE_IRI}> "${this.escapeString(field)}" ;
 			<${AI_ASSIST_LANG_PREDICATE_IRI}> "${this.escapeString(lang)}" ;
 			<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> "${this.escapeString(provider)}" ;
 			<${AI_ASSIST_AT_PREDICATE_IRI}> "${this.escapeString(at)}"^^xsd:dateTime
 		] .`;
-		return `${clear} ;\nINSERT DATA { ${inGraph(mark, vocab)} }`;
+		return `${clear} ;\nINSERT DATA { ${inGraph(mark, graph)} }`;
 	}
 
-	/** Records `(field, lang)` on `conceptIri` as AI-assisted by `provider` at `at` (ISO `xsd:dateTime`):
-	 *  clears any existing mark for that same pair first, so re-applying never leaves two blank nodes. */
+	/** Records `(field, lang)` on `subjectIri` in `graph` as AI-assisted by `provider` at `at` (ISO
+	 *  `xsd:dateTime`): clears any existing mark for that same pair first, so re-applying never leaves
+	 *  two blank nodes. Any subject, any graph (STORY-001). */
+	async markAiAssisted(graph: string, subjectIri: string, field: string, lang: string, provider: string, at: string): Promise<void> {
+		this.assertSafeSparqlIri(subjectIri, 'subject IRI');
+		await this.executeUpdate(`${PREFIXES} ${this.markAiAssistedOps(graph, subjectIri, field, lang, provider, at)}`);
+	}
+
+	/** Thin wrapper over the generic `clearAiAssistMark`, resolving the concept's vocab graph from
+	 *  `coreBaseIri` (STORY-001). */
+	async clearConceptAiAssistMark(coreBaseIri: string, conceptIri: string, field: string, lang: string): Promise<void> {
+		const vocab = this.vocabGraph(coreBaseIri);
+		await this.clearAiAssistMark(vocab, conceptIri, field, lang);
+	}
+
+	/** Thin wrapper over the generic `markAiAssisted`, resolving the concept's vocab graph from
+	 *  `coreBaseIri` (STORY-001). */
 	async markConceptAiAssisted(
 		coreBaseIri: string,
 		conceptIri: string,
@@ -6655,9 +6672,8 @@ export class SparqlConnector {
 		provider: string,
 		at: string
 	): Promise<void> {
-		this.assertSafeSparqlIri(conceptIri, 'concept IRI');
 		const vocab = this.vocabGraph(coreBaseIri);
-		await this.executeUpdate(`${PREFIXES} ${this.markConceptAiAssistedOps(vocab, conceptIri, field, lang, provider, at)}`);
+		await this.markAiAssisted(vocab, conceptIri, field, lang, provider, at);
 	}
 
 	/** Writes every accepted row of a bulk "Translate scheme" run (auto-translate-voc STORY-673) in one
@@ -7514,7 +7530,7 @@ export class SparqlConnector {
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT DISTINCT ?q ?label ?expected ?text ?saved ?owner ?reviewed ?le ${fromClause(graphs.schema)} WHERE {
+			SELECT DISTINCT ?q ?label ?expected ?text ?saved ?owner ?reviewed ?le ?aiField ?aiLang ?aiProvider ?aiAt ${fromClause(graphs.schema)} WHERE {
 				?q a <${COMPETENCY_QUESTION_CLASS_IRI}> .
 				OPTIONAL { ?q rdfs:label ?label }
 				OPTIONAL { ?q <${CQ_EXPECTED_RESULT_PREDICATE_IRI}> ?expected }
@@ -7523,6 +7539,13 @@ export class SparqlConnector {
 				OPTIONAL { ?q <${CQ_OWNER_PREDICATE_IRI}> ?owner }
 				OPTIONAL { ?q <${CQ_LAST_REVIEWED_PREDICATE_IRI}> ?reviewed }
 				OPTIONAL { ?q <${CQ_LINKED_ELEMENT_PREDICATE_IRI}> ?le }
+				OPTIONAL {
+					?q <${AI_ASSIST_PREDICATE_IRI}> ?aiBn .
+					?aiBn <${AI_ASSIST_FIELD_PREDICATE_IRI}> ?aiField ;
+						<${AI_ASSIST_LANG_PREDICATE_IRI}> ?aiLang ;
+						<${AI_ASSIST_PROVIDER_PREDICATE_IRI}> ?aiProvider ;
+						<${AI_ASSIST_AT_PREDICATE_IRI}> ?aiAt .
+				}
 			}
 		`);
 		const byIri = new Map<string, CompetencyQuestion>();
@@ -7541,6 +7564,12 @@ export class SparqlConnector {
 				byIri.set(cq.iri, cq);
 			}
 			if (b.le && !cq.linkedElements.includes(b.le.value)) cq.linkedElements.push(b.le.value);
+			if (b.aiField && b.aiProvider && b.aiAt) {
+				const mark: AiAssistMark = { field: b.aiField.value, lang: b.aiLang?.value ?? '', provider: b.aiProvider.value, at: b.aiAt.value };
+				if (!(cq.aiAssistMarks ?? []).some((m) => m.field === mark.field && m.lang === mark.lang)) {
+					(cq.aiAssistMarks ??= []).push(mark);
+				}
+			}
 		}
 		return [...byIri.values()];
 	}
@@ -7572,7 +7601,15 @@ export class SparqlConnector {
 		return `<${iri}> ${parts.join(' ; ')} .`;
 	}
 
-	/** Stores a new question and returns its minted IRI; refuses a question whose IRI is taken. */
+	/** The `markAiAssistedOps` call for each of `marks`, joined for appending to a single update — the
+	 *  insert half of a competency question's provenance (STORY-002). */
+	private competencyQuestionMarkOps(graph: string, iri: string, marks: AiAssistMark[] | undefined): string {
+		return (marks ?? []).map((m) => this.markAiAssistedOps(graph, iri, m.field, m.lang, m.provider, m.at)).join(' ;\n');
+	}
+
+	/** Stores a new question and returns its minted IRI; refuses a question whose IRI is taken. Any
+	 *  `aiAssistMarks` on the draft are written in the same update as the triples (STORY-002) — a
+	 *  brand-new IRI has nothing to clear, so `markAiAssistedOps`'s clear-then-insert is idempotent here. */
 	async insertCompetencyQuestion(draft: CompetencyQuestionDraft): Promise<string> {
 		const iri = competencyQuestionIri(draft.question);
 		const triples = this.competencyQuestionTriples(iri, draft);
@@ -7581,25 +7618,40 @@ export class SparqlConnector {
 		if (await this.askQuery(`${PREFIXES} ASK ${fromClause(graphs.schema)} { <${iri}> ?p ?o }`)) {
 			throw new Error(`A competency question "${draft.question.trim()}" already exists (${iri})`);
 		}
-		await this.executeUpdate(`${PREFIXES} INSERT DATA { ${inGraph(triples, graphs.schema)} }`);
+		const markOps = this.competencyQuestionMarkOps(graphs.schema, iri, draft.aiAssistMarks);
+		const markPart = markOps ? ` ;\n${markOps}` : '';
+		await this.executeUpdate(`${PREFIXES} INSERT DATA { ${inGraph(triples, graphs.schema)} }${markPart}`);
 		return iri;
 	}
 
-	/** Replaces the question's triples in one request; its IRI never changes. */
+	/** Replaces the question's triples in one request; its IRI never changes. Because this replace is a
+	 *  flat `DELETE WHERE`/`INSERT DATA` over every triple of the question, an untouched `aiAssist` mark
+	 *  would otherwise be severed from the question (its link triple deleted) while its own blank-node
+	 *  triples survive, orphaned. So both markable fields' marks are explicitly cleared — by matching the
+	 *  mark's own pattern, not the generic wipe — *before* that replace, then only the marks still present
+	 *  on `draft` are freshly inserted after it (STORY-002). */
 	async updateCompetencyQuestion(iri: string, draft: CompetencyQuestionDraft): Promise<void> {
 		const triples = this.competencyQuestionTriples(iri, draft);
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
+		const clearOps = ['question', 'query'].map((field) => this.clearAiAssistMarkOp(graphs.schema, iri, field, '')).join(' ;\n');
+		const markOps = this.competencyQuestionMarkOps(graphs.schema, iri, draft.aiAssistMarks);
+		const markPart = markOps ? ` ;\n${markOps}` : '';
 		await this.executeUpdate(`${PREFIXES}
+			${clearOps} ;
 			DELETE WHERE { ${inGraph(`<${iri}> ?p ?o .`, graphs.schema)} } ;
-			INSERT DATA { ${inGraph(triples, graphs.schema)} }`);
+			INSERT DATA { ${inGraph(triples, graphs.schema)} }${markPart}`);
 	}
 
-	/** Nothing references a question, so there is no refuse-then-force step. */
+	/** Nothing references a question, so there is no refuse-then-force step. Both markable fields' marks
+	 *  are cleared by their own pattern before the generic wipe, so deleting a question never leaves its
+	 *  marks' blank nodes behind either (STORY-002). */
 	async deleteCompetencyQuestion(iri: string): Promise<void> {
 		this.assertSafeSparqlIri(iri, 'competency question IRI');
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
+		const clearOps = ['question', 'query'].map((field) => this.clearAiAssistMarkOp(graphs.schema, iri, field, '')).join(' ;\n');
 		await this.executeUpdate(`${PREFIXES}
 			DELETE WHERE { ${inGraph(`?run <${CQ_RUN_OF_PREDICATE_IRI}> <${iri}> . ?run ?rp ?ro .`, graphs.schema)} } ;
+			${clearOps} ;
 			DELETE WHERE { ${inGraph(`<${iri}> ?p ?o .`, graphs.schema)} }`);
 	}
 

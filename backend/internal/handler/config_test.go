@@ -42,8 +42,8 @@ func TestConfigHandler_Get(t *testing.T) {
 			if body["devLoginEnabled"] != tc.devLogin {
 				t.Errorf("devLoginEnabled = %v, want %v", body["devLoginEnabled"], tc.devLogin)
 			}
-			if len(body) != 7 {
-				t.Errorf("body = %v, want exactly seven fields (no secrets)", body)
+			if len(body) != 8 {
+				t.Errorf("body = %v, want exactly eight fields (no secrets)", body)
 			}
 		})
 	}

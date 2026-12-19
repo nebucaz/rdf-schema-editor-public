@@ -4,14 +4,15 @@ import CompetencyQuestionReport from './CompetencyQuestionReport.svelte';
 import { buildReportRows } from '#lib/services/competency-question-report.js';
 import type { CompetencyQuestion, CompetencyQuestionRun } from '#lib/services/competency-question.js';
 
-const q = (iri: string, question: string): CompetencyQuestion => ({
+const q = (iri: string, question: string, aiAssistMarks?: CompetencyQuestion['aiAssistMarks']): CompetencyQuestion => ({
 	iri,
 	question,
 	expected: { kind: 'minRows', count: 1 },
 	query: { kind: 'sparql', text: 'SELECT * {}' },
 	linkedElements: [],
 	owner: '',
-	lastReviewed: ''
+	lastReviewed: '',
+	...(aiAssistMarks ? { aiAssistMarks } : {})
 });
 const run = (questionIri: string, day: number, over: Partial<CompetencyQuestionRun>): CompetencyQuestionRun => ({
 	questionIri,
@@ -85,5 +86,50 @@ describe('CompetencyQuestionReport read-only (STORY-335)', () => {
 		expect(screen.getByText('Passes?')).toBeTruthy();
 		expect(screen.getByText('Pass')).toBeTruthy();
 		expect(screen.queryAllByRole('button')).toHaveLength(0);
+	});
+});
+
+describe('CompetencyQuestionReport AI-assist indicator (STORY-013)', () => {
+	const mark = (field: 'question' | 'query') => [{ field, lang: '', provider: 'p', at: '2026-01-01T00:00:00Z' }];
+
+	function setupWith(rows: ReturnType<typeof buildReportRows>, readonly = false) {
+		render(CompetencyQuestionReport, {
+			props: { rows, runningIri: null, runningAll: false, onRun: vi.fn(), onRunAll: vi.fn(), readonly }
+		});
+	}
+
+	it('shows the question-side badge when the question field carries a mark', () => {
+		const rows = buildReportRows([q('A', 'Marked?', mark('question'))], []);
+		setupWith(rows);
+		expect(within(rowOf('Marked?')).getByTestId('ai-badge-question')).toHaveTextContent('AI-assisted');
+		expect(within(rowOf('Marked?')).queryByTestId('ai-badge-query')).toBeNull();
+	});
+
+	it('shows the query-side badge when the query field carries a mark', () => {
+		const rows = buildReportRows([q('B', 'QueryMarked?', mark('query'))], []);
+		setupWith(rows);
+		expect(within(rowOf('QueryMarked?')).getByTestId('ai-badge-query')).toBeTruthy();
+		expect(within(rowOf('QueryMarked?')).queryByTestId('ai-badge-question')).toBeNull();
+	});
+
+	it('shows no badge for a row with neither mark', () => {
+		const rows = buildReportRows([q('C', 'Clean?')], []);
+		setupWith(rows);
+		expect(within(rowOf('Clean?')).queryByTestId('ai-badge-question')).toBeNull();
+		expect(within(rowOf('Clean?')).queryByTestId('ai-badge-query')).toBeNull();
+	});
+
+	it('explains itself for a screen reader and on hover', () => {
+		const rows = buildReportRows([q('D', 'Explained?', mark('question'))], []);
+		setupWith(rows);
+		const badge = within(rowOf('Explained?')).getByTestId('ai-badge-question');
+		expect(badge.getAttribute('title')).toMatch(/not yet confirmed by a human/);
+		expect(badge.getAttribute('aria-label')).toMatch(/not yet confirmed by a human/);
+	});
+
+	it('renders the same badges in the readonly variant', () => {
+		const rows = buildReportRows([q('E', 'ReadonlyMarked?', mark('question'))], []);
+		setupWith(rows, true);
+		expect(within(rowOf('ReadonlyMarked?')).getByTestId('ai-badge-question')).toBeTruthy();
 	});
 });

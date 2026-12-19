@@ -45,6 +45,26 @@ Questions are checked against the asserted data only, without reasoning, the sam
 
 The results are also linked from the Validation page, next to the SHACL report.
 
+## AI-assisted drafting
+
+Where an assist provider is configured, two optional actions help with the two hardest parts of writing a
+question.
+
+**Suggest questions**, next to the Question field, takes the classes, properties and concepts you've already
+checked below plus a short free-text description of the use case and returns three alternative question
+drafts, aimed at the same "small enough to have one query and one expected result" standard above. **Draft
+the query**, next to the SPARQL field, becomes available once at least one element is checked and the query
+source is "Own SPARQL"; it drafts one SPARQL candidate from the question's text, the expected result and the
+checked elements' real IRIs, and warns (without blocking) if the candidate mentions an IRI that doesn't match
+any of them.
+
+Neither action writes anything or runs a query on its own — a suggestion only fills the open form, for you to
+read, edit and save (or discard) like anything you typed yourself. A question or query you save without
+editing the suggestion keeps a quiet "AI-assisted, unreviewed" mark, shown as a badge on the Questions table,
+the report and the Overview tile, until you edit that field by hand and save again. Treat that badge the same
+way as an overdue **Last reviewed** date: it is exactly what the periodic review pass above should look at
+first.
+
 ## Where they are stored
 
 Each question is a node in the default namespace's schema graph, next to the saved queries. They are listed under **Questions** in the main navigation.
