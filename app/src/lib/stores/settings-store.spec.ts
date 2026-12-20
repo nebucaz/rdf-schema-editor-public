@@ -38,4 +38,21 @@ describe('settingsStore — represents-predicate setting (Backstage-sync STORY-1
 		expect(settingsStore.authoritativeEntityClassIri).toBe('http://ld.example.org/schema#Application');
 		expect(settingsStore.representsPredicateIri).toBeNull();
 	});
+
+	it('ensureLoaded retries after an earlier failure instead of staying rejected forever', async () => {
+		vi.spyOn(sparqlConnector, 'fetchAuthoritativeEntityClassIri').mockRejectedValueOnce(
+			new Error('Sign in required')
+		);
+		vi.spyOn(sparqlConnector, 'fetchRepresentsPredicateIri').mockRejectedValueOnce(new Error('Sign in required'));
+		await expect(settingsStore.ensureLoaded()).rejects.toThrow('Sign in required');
+
+		vi.spyOn(sparqlConnector, 'fetchAuthoritativeEntityClassIri').mockResolvedValueOnce(
+			'http://ld.example.org/schema#Application'
+		);
+		vi.spyOn(sparqlConnector, 'fetchRepresentsPredicateIri').mockResolvedValueOnce(null);
+
+		await settingsStore.ensureLoaded();
+
+		expect(settingsStore.authoritativeEntityClassIri).toBe('http://ld.example.org/schema#Application');
+	});
 });

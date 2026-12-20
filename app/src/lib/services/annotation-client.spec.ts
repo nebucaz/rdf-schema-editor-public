@@ -1,6 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { postAnnotation, deleteAnnotationRequest } from './annotation-client';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 import type { FactKey } from './sparql-connector';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const fact: FactKey = {
 	subjectIri: 'http://x#a',
@@ -25,13 +30,19 @@ describe('postAnnotation', () => {
 		expect(JSON.stringify(body)).not.toMatch(/annotatedBy|annotatedAt/);
 	});
 
-	it('surfaces the server message for 401 and validation errors', async () => {
-		const unauth = async () => res(401, { message: 'Annotating requires a signed-in user' });
-		await expect(postAnnotation(unauth as unknown as typeof fetch, fact, { type: 'text', text: 'x' }))
-			.rejects.toThrow('Annotating requires a signed-in user');
+	it('surfaces the server message for a validation error', async () => {
 		const bad = async () => res(400, { message: 'Annotation text must not be empty' });
 		await expect(postAnnotation(bad as unknown as typeof fetch, fact, { type: 'text', text: ' ' }))
 			.rejects.toThrow('Annotation text must not be empty');
+	});
+
+	it('throws a SessionExpiredError on 401 instead of the server message', async () => {
+		const unauth = async () => res(401, { message: 'Sign in required' });
+		const err = await postAnnotation(unauth as unknown as typeof fetch, fact, { type: 'text', text: 'x' }).catch(
+			(e) => e
+		);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 
 	it('falls back to a status message when the body is not JSON', async () => {
@@ -57,9 +68,15 @@ describe('deleteAnnotationRequest', () => {
 		expect(JSON.parse(String(init.body))).toEqual({ iri: 'http://x#ann' });
 	});
 
-	it('throws the server message on failure', async () => {
-		const f = async () => res(401, { message: 'Annotating requires a signed-in user' });
+	it('throws the server message on a non-401 failure', async () => {
+		const f = async () => res(400, { message: 'Annotation not found' });
 		await expect(deleteAnnotationRequest(f as unknown as typeof fetch, 'http://x#ann'))
-			.rejects.toThrow('signed-in');
+			.rejects.toThrow('Annotation not found');
+	});
+
+	it('throws a SessionExpiredError on 401', async () => {
+		const f = async () => res(401, { message: 'Sign in required' });
+		const err = await deleteAnnotationRequest(f as unknown as typeof fetch, 'http://x#ann').catch((e) => e);
+		expect(isSessionExpiredError(err)).toBe(true);
 	});
 });

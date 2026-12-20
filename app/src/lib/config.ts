@@ -47,6 +47,8 @@ export type RuntimeConfigResult =
 			defaultNamespaceBaseIri: string;
 			devLoginEnabled: boolean;
 			issueTracker: IssueTrackerConfig;
+			/** How often the heartbeat poll (session-heartbeat STORY-004) checks for a gone-stale session. */
+			sessionHeartbeatIntervalSeconds: number;
 			serviceNow: ServiceNowConfig;
 			translationEnabled: boolean;
 			assistantEnabled: boolean;
@@ -65,6 +67,7 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 			defaultNamespaceBaseIri?: unknown;
 			devLoginEnabled?: unknown;
 			issueTracker?: { name?: unknown; enabled?: unknown } | null;
+			sessionHeartbeatIntervalSeconds?: unknown;
 			serviceNow?: { enabled?: unknown; name?: unknown; bulkCap?: unknown; syncEnabled?: unknown } | null;
 			translation?: { enabled?: unknown } | null;
 			assistant?: { enabled?: unknown } | null;
@@ -82,6 +85,10 @@ export async function loadRuntimeConfig(fetchFn: typeof fetch): Promise<RuntimeC
 				name: typeof body.issueTracker?.name === 'string' ? body.issueTracker.name : '',
 				enabled: body.issueTracker?.enabled === true
 			},
+			sessionHeartbeatIntervalSeconds:
+				typeof body.sessionHeartbeatIntervalSeconds === 'number' && body.sessionHeartbeatIntervalSeconds > 0
+					? body.sessionHeartbeatIntervalSeconds
+					: 600,
 			serviceNow: {
 				enabled: body.serviceNow?.enabled === true,
 				name: typeof body.serviceNow?.name === 'string' ? body.serviceNow.name : '',
@@ -109,6 +116,11 @@ export const DEV_LOGIN_ENABLED: boolean = loaded?.ok ? loaded.devLoginEnabled : 
 
 /** The external issue tracker issues link to; disabled until loaded and in tests and builds. */
 export const ISSUE_TRACKER: IssueTrackerConfig = loaded?.ok ? loaded.issueTracker : NO_ISSUE_TRACKER;
+
+/** How often the session-heartbeat poll (session-heartbeat STORY-004) checks `GET /me` for a
+ *  gone-stale session, in seconds; falls back to the backend's own default (600) until loaded and
+ *  in tests/builds. */
+export const SESSION_HEARTBEAT_INTERVAL_SECONDS: number = loaded?.ok ? loaded.sessionHeartbeatIntervalSeconds : 600;
 
 /** The ServiceNow ticket integration; off until loaded and in tests and builds. */
 export const SERVICE_NOW: ServiceNowConfig = loaded?.ok ? loaded.serviceNow : NO_SERVICE_NOW;

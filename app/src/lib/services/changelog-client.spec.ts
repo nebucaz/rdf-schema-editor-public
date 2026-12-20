@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchChangeLog, postChangeLogEntry } from './changelog-client';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -27,5 +32,19 @@ describe('changelog client (STORY-331)', () => {
 	it('reports the server message on failure', async () => {
 		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ message: 'A summary is required' }), { status: 400 }));
 		await expect(postChangeLogEntry(fetchFn as never, { kind: 'change', summary: '' })).rejects.toThrow('A summary is required');
+	});
+
+	it('throws a SessionExpiredError on a 401 from postChangeLogEntry', async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ message: 'Sign in required' }), { status: 401 }));
+		const err = await postChangeLogEntry(fetchFn as never, { kind: 'change', summary: 's' }).catch((e) => e);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
+	});
+
+	it('throws a SessionExpiredError on a 401 from fetchChangeLog', async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ message: 'Sign in required' }), { status: 401 }));
+		const err = await fetchChangeLog(fetchFn as never).catch((e) => e);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 });

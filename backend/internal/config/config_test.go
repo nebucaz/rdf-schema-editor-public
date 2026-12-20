@@ -179,6 +179,58 @@ func TestLoad_BackstageSyncIntervalInvalid(t *testing.T) {
 	}
 }
 
+func TestLoad_SessionHeartbeatIntervalDefault(t *testing.T) {
+	t.Setenv("GRAPHDB_ENDPOINT_URL", "http://localhost:7201/repositories/rdfschema")
+	t.Setenv("AUTH_JWT_SECRET", testAuthSecret)
+	t.Setenv("SESSION_HEARTBEAT_INTERVAL", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.SessionHeartbeatInterval != 10*time.Minute {
+		t.Errorf("SessionHeartbeatInterval = %v, want 10m default", cfg.SessionHeartbeatInterval)
+	}
+}
+
+func TestLoad_SessionHeartbeatIntervalOverride(t *testing.T) {
+	t.Setenv("GRAPHDB_ENDPOINT_URL", "http://localhost:7201/repositories/rdfschema")
+	t.Setenv("AUTH_JWT_SECRET", testAuthSecret)
+	t.Setenv("SESSION_HEARTBEAT_INTERVAL", "5m")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.SessionHeartbeatInterval != 5*time.Minute {
+		t.Errorf("SessionHeartbeatInterval = %v, want 5m", cfg.SessionHeartbeatInterval)
+	}
+}
+
+func TestLoad_SessionHeartbeatIntervalInvalid(t *testing.T) {
+	t.Setenv("GRAPHDB_ENDPOINT_URL", "http://localhost:7201/repositories/rdfschema")
+	t.Setenv("AUTH_JWT_SECRET", testAuthSecret)
+	t.Setenv("SESSION_HEARTBEAT_INTERVAL", "notaduration")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() returned no error with malformed SESSION_HEARTBEAT_INTERVAL")
+	}
+}
+
+func TestLoad_SessionHeartbeatIntervalBelowMinimum(t *testing.T) {
+	t.Setenv("GRAPHDB_ENDPOINT_URL", "http://localhost:7201/repositories/rdfschema")
+	t.Setenv("AUTH_JWT_SECRET", testAuthSecret)
+	t.Setenv("SESSION_HEARTBEAT_INTERVAL", "30s")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() returned no error with below-minimum SESSION_HEARTBEAT_INTERVAL")
+	}
+	if !strings.Contains(err.Error(), "at least 1m0s") {
+		t.Errorf("error = %q, want it to mention the 1m minimum", err.Error())
+	}
+}
+
 func TestConfig_DerivedVocabularyIRIs(t *testing.T) {
 	cfg := Config{SchemaNamespace: "http://ld.pageagent.com/rdf-schema-editor/schema#"}
 

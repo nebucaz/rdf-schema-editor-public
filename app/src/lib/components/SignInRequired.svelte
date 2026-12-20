@@ -7,9 +7,12 @@
 		/** Called after a successful login so the caller can re-run the layout load. */
 		onSignedIn: () => void | Promise<void>;
 		fetchFn?: typeof fetch;
+		/** `'expired'` shows a non-blocking notice that this screen appeared because the session
+		 *  expired, rather than because the user never signed in. */
+		reason?: 'none' | 'expired';
 	}
 
-	let { devLoginEnabled, onSignedIn, fetchFn = fetch }: Props = $props();
+	let { devLoginEnabled, onSignedIn, fetchFn = fetch, reason = 'none' }: Props = $props();
 
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -27,13 +30,16 @@
 <section class="sign-in-required">
 	<h1>Sign in required</h1>
 	<p>You need to be signed in to view or edit schemas and data.</p>
+	{#if reason === 'expired'}
+		<p class="session-expired-notice" role="status">Your session expired — please sign in again.</p>
+	{/if}
 	{#if devLoginEnabled}
 		<button type="button" class="login-btn" disabled={busy} onclick={login}>Login with user role</button>
 		{#if error}
 			<p class="login-error" role="alert">{error}</p>
 		{/if}
 	{:else}
-		<p>Sign in through your company single sign-on, then reload this page.</p>
+		<p>Sign in through your company single sign-on.</p>
 	{/if}
 </section>
 
@@ -60,5 +66,8 @@
 	}
 	.login-error {
 		color: #c0392b;
+	}
+	.session-expired-notice {
+		color: #7a6400;
 	}
 </style>

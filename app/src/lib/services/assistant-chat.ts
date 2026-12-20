@@ -1,6 +1,7 @@
 /** Browser-side client for `/api/assistant/chat` (graph-assistant STORY-005). No GraphDB access
  *  here — this file only talks to the assistant chat route. */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 
 export interface AssistantMessage {
 	role: 'user' | 'assistant';
@@ -27,6 +28,7 @@ export async function askAssistant(
 		throw new Error('Network error — the assistant was not reached.');
 	}
 	if (!response.ok) {
+		if (response.status === 401) throw sessionStore.markExpired();
 		let message = '';
 		try {
 			const data = (await response.json()) as { message?: unknown };

@@ -22,6 +22,15 @@ const defaultSchemaNamespace = "http://ld.pageagent.com/rdf-schema-editor/schema
 // is a reasonable default cadence for a catalog that changes at human speed, not machine speed.
 const defaultBackstageSyncInterval = "1h"
 
+// defaultSessionHeartbeatInterval is used when SESSION_HEARTBEAT_INTERVAL is unset
+// (spec/session-heartbeat, STORY-001) — how often the frontend polls GET /me to notice a
+// gone-stale session on its own, without waiting for a user action to fail first.
+const defaultSessionHeartbeatInterval = "10m"
+
+// minSessionHeartbeatInterval is the floor enforced at startup for SESSION_HEARTBEAT_INTERVAL,
+// matching SERVICENOW_SYNC_INTERVAL's own minimum guard (internal/servicenow/config.go).
+const minSessionHeartbeatInterval = time.Minute
+
 // Config holds every setting the backend needs to start.
 type Config struct {
 	Port               string
@@ -40,6 +49,12 @@ type Config struct {
 	// (non-dry-run) sync. Parsed from BACKSTAGE_SYNC_INTERVAL (a Go time.Duration string, e.g.
 	// "1h"); defaults to defaultBackstageSyncInterval when unset.
 	BackstageSyncInterval time.Duration
+	// SessionHeartbeatInterval is how often the frontend polls GET /me to notice a gone-stale
+	// session on its own (spec/session-heartbeat, STORY-001). Parsed from
+	// SESSION_HEARTBEAT_INTERVAL (a Go time.Duration string, e.g. "10m"); defaults to
+	// defaultSessionHeartbeatInterval when unset, with a minSessionHeartbeatInterval floor
+	// enforced at startup.
+	SessionHeartbeatInterval time.Duration
 	// AuthJWTSecret is the HS512 signing secret shared between the JWT verification middleware
 	// (STORY-002) and the minting tool (STORY-003). Required — see Load()'s fail-fast behavior.
 	AuthJWTSecret string
@@ -218,6 +233,15 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("BACKSTAGE_SYNC_INTERVAL: %w", err)
 	}
 
+	heartbeatIntervalRaw := os.Getenv("SESSION_HEARTBEAT_INTERVAL")
+	if heartbeatIntervalRaw == "" {
+		heartbeatIntervalRaw = defaultSessionHeartbeatInterval
+	}
+	heartbeatInterval, err := time.ParseDuration(heartbeatIntervalRaw)
+	if err != nil || heartbeatInterval < minSessionHeartbeatInterval {
+		return Config{}, fmt.Errorf("SESSION_HEARTBEAT_INTERVAL must be a duration of at least %s", minSessionHeartbeatInterval)
+	}
+
 	devLoginEnabled := os.Getenv("DEV_LOGIN_ENABLED") == "true"
 	if devLoginEnabled {
 		if os.Getenv("APP_ENV") == "production" {
@@ -241,19 +265,20 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		Port:                  port,
-		GraphDBEndpointURL:    endpoint,
-		GraphDBUser:           os.Getenv("GRAPHDB_USER"),
-		GraphDBPassword:       os.Getenv("GRAPHDB_PASSWORD"),
-		SchemaNamespace:       schemaNamespace,
-		BackstageBaseURL:      os.Getenv("BACKSTAGE_BASE_URL"),
-		BackstageToken:        os.Getenv("BACKSTAGE_TOKEN"),
-		BackstageSyncInterval: syncInterval,
-		AuthJWTSecret:         authJWTSecret,
-		AllowedOrigins:        allowedOrigins,
-		UserJWTSecret:         os.Getenv("USER_JWT_SECRET"),
-		DevLoginEnabled:       devLoginEnabled,
-		CookieSecure:          os.Getenv("COOKIE_SECURE") == "true",
+		Port:                     port,
+		GraphDBEndpointURL:       endpoint,
+		GraphDBUser:              os.Getenv("GRAPHDB_USER"),
+		GraphDBPassword:          os.Getenv("GRAPHDB_PASSWORD"),
+		SchemaNamespace:          schemaNamespace,
+		BackstageBaseURL:         os.Getenv("BACKSTAGE_BASE_URL"),
+		BackstageToken:           os.Getenv("BACKSTAGE_TOKEN"),
+		BackstageSyncInterval:    syncInterval,
+		SessionHeartbeatInterval: heartbeatInterval,
+		AuthJWTSecret:            authJWTSecret,
+		AllowedOrigins:           allowedOrigins,
+		UserJWTSecret:            os.Getenv("USER_JWT_SECRET"),
+		DevLoginEnabled:          devLoginEnabled,
+		CookieSecure:             os.Getenv("COOKIE_SECURE") == "true",
 
 		IssueTrackerURLTemplate: issueTemplate,
 		IssueTrackerName:        strings.TrimSpace(os.Getenv("ISSUE_TRACKER_NAME")),

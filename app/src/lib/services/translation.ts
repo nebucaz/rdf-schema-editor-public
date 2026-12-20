@@ -1,6 +1,7 @@
 /** Browser-side client for `/api/translation/translate` (auto-translate-voc STORY-669). No GraphDB
  *  access here — this file only talks to the translation route. */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 
 export interface TranslationRequestItem {
 	id: string;
@@ -35,6 +36,7 @@ export async function translateTexts(
 		throw new Error('Network error — translation was not fetched.');
 	}
 	if (!response.ok) {
+		if (response.status === 401) throw sessionStore.markExpired();
 		let message = '';
 		try {
 			const data = (await response.json()) as { message?: unknown };

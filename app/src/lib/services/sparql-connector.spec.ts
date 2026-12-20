@@ -78,6 +78,8 @@ import {
 import { DEFAULT_NAMESPACE_BASE_IRI, SCHEMA_GRAPH, namespaceGraphs } from '../config';
 import { RDF, RDFS, OWL, SH, DCAT, DCT, PROV, parseTurtle } from './turtle';
 import { SchemaValidationError } from './validation';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 
 /** The default (pre-existing, `.env`-seeded) namespace's three storage graphs (STORY-025/026) —
  *  every method below defaults to this namespace when no `namespaceBaseIri` is passed explicitly,
@@ -201,6 +203,49 @@ describe('SparqlConnector', () => {
 		await expect(connector.executeUpdate('INSERT DATA { <urn:a> <urn:b> <urn:c> }')).rejects.toThrow(
 			'SPARQL update failed: 502 Bad Gateway'
 		);
+	});
+
+	describe('session expiry (401)', () => {
+		beforeEach(() => sessionStore.reset());
+		afterEach(() => sessionStore.reset());
+
+		it('a 401 on executeUpdate throws a SessionExpiredError and marks the session expired', async () => {
+			fetchMock.mockResolvedValue(
+				new Response(JSON.stringify({ message: 'Sign in required' }), { status: 401, statusText: 'Unauthorized' })
+			);
+			const connector = new SparqlConnector('/api/sparql');
+
+			const err = await connector.executeUpdate('INSERT DATA { <urn:a> <urn:b> <urn:c> }').catch((e) => e);
+			expect(isSessionExpiredError(err)).toBe(true);
+			expect(sessionStore.expired).toBe(true);
+		});
+
+		it('a 401 on askQuery (executeQuery) throws a SessionExpiredError and marks the session expired', async () => {
+			fetchMock.mockResolvedValue(new Response('', { status: 401, statusText: 'Unauthorized' }));
+			const connector = new SparqlConnector('/api/sparql');
+
+			const err = await connector.askQuery('ASK { ?s ?p ?o }').catch((e) => e);
+			expect(isSessionExpiredError(err)).toBe(true);
+			expect(sessionStore.expired).toBe(true);
+		});
+
+		it('a non-401 failure on executeUpdate still throws the old plain-message Error, and leaves the session store alone', async () => {
+			fetchMock.mockResolvedValue(new Response('', { status: 500, statusText: 'Server Error' }));
+			const connector = new SparqlConnector('/api/sparql');
+
+			const err = await connector.executeUpdate('INSERT DATA { <urn:a> <urn:b> <urn:c> }').catch((e) => e);
+			expect(isSessionExpiredError(err)).toBe(false);
+			expect(sessionStore.expired).toBe(false);
+		});
+
+		it('a non-401 failure on askQuery still throws the old plain-message Error, and leaves the session store alone', async () => {
+			fetchMock.mockResolvedValue(new Response('', { status: 502, statusText: 'Bad Gateway' }));
+			const connector = new SparqlConnector('/api/sparql');
+
+			const err = await connector.askQuery('ASK { ?s ?p ?o }').catch((e) => e);
+			expect(isSessionExpiredError(err)).toBe(false);
+			expect(sessionStore.expired).toBe(false);
+		});
 	});
 });
 

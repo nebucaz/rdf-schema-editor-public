@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { translateTexts } from './translation';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const res = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -43,5 +48,14 @@ describe('translateTexts (STORY-669)', () => {
 		const result = await translateTexts(fetchFn as unknown as typeof fetch, [], 'en', 'de');
 		expect(result).toEqual([]);
 		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it('throws a SessionExpiredError on a 401 response', async () => {
+		const fetchFn = vi.fn(async () => res(401, { message: 'Sign in required' }));
+		const err = await translateTexts(fetchFn as unknown as typeof fetch, [{ id: 'a', text: 'x' }], 'en', 'de').catch(
+			(e) => e
+		);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 });

@@ -3,6 +3,7 @@
  * content, never an author or a time; the backend stamps those from the verified user cookie.
  */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 import type { ChangeLogEntryInput, ChangeLogFilter, ChangeLogItem } from './change-log';
 
 export interface SavedChangeLogEntry {
@@ -14,6 +15,7 @@ export interface SavedChangeLogEntry {
 const ENDPOINT = apiUrl('/changelog');
 
 async function failure(response: Response): Promise<Error> {
+	if (response.status === 401) throw sessionStore.markExpired();
 	let message = '';
 	try {
 		const data = (await response.json()) as { message?: unknown };

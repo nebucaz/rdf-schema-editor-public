@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchAssignees, listIssues, reconcile, updateIssue } from './issues-client';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const call = (fetchFn: ReturnType<typeof vi.fn>) => fetchFn.mock.calls[0] as unknown as [string, RequestInit | undefined];
@@ -48,6 +53,13 @@ describe('issues client (STORY-386)', () => {
 		await expect(reconcile(plain as never)).rejects.toThrow('Request failed (502)');
 		const down = vi.fn(async () => { throw new TypeError('fetch failed'); });
 		await expect(listIssues(down as never)).rejects.toThrow(/Network error/);
+	});
+
+	it('throws a SessionExpiredError on 401, covering every caller via request()', async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ message: 'Sign in required' }), { status: 401 }));
+		const err = await reconcile(fetchFn as never).catch((e) => e);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 });
 

@@ -50,6 +50,7 @@ import type { MergePlan } from './concept-merge';
 import type { MovePlan } from './concept-move';
 import { EMPTY_GOVERNANCE, MATURITY_LEVELS, validateGovernance, type Governance, type MaturityLevel } from './governance';
 import { requestActivity } from '#lib/stores/request-activity.svelte.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 import { nameableEntitiesFromSchema, dedupeByIri } from './addable-elements';
 import type { ImportWrites } from './skos-import-apply';
 import {
@@ -1452,6 +1453,9 @@ export class SparqlConnector {
 				});
 
 				if (!response.ok) {
+					if (response.status === 401) {
+						throw sessionStore.markExpired();
+					}
 					const errorData = await response.json().catch(() => ({}));
 					throw new Error(
 						errorData.message || `SPARQL update failed: ${response.status} ${response.statusText}`
@@ -11304,6 +11308,9 @@ export class SparqlConnector {
 				});
 
 				if (!response.ok) {
+					if (response.status === 401) {
+						throw sessionStore.markExpired();
+					}
 					const errorData = await response.json().catch(() => ({}));
 					throw new Error(
 						errorData.message || `SPARQL query failed: ${response.status} ${response.statusText}`

@@ -4,6 +4,7 @@
  * who and when are stamped, and the external URL is built, by the backend.
  */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 import type { NotCheckedEntry } from './validation-report-export';
 import type { ValidationFinding } from './validation-report-model';
 
@@ -162,7 +163,10 @@ export async function request<T>(fetchFn: typeof fetch, url: string, init: Reque
 	} catch {
 		throw new Error(`Network error — ${what}.`);
 	}
-	if (!response.ok) throw await failure(response);
+	if (!response.ok) {
+		if (response.status === 401) throw sessionStore.markExpired();
+		throw await failure(response);
+	}
 	return (await response.json()) as T;
 }
 

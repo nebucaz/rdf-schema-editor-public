@@ -10,15 +10,16 @@ import (
 // ConfigHandler serves GET /config — the runtime settings a statically built frontend cannot read
 // from a server of its own. Nothing secret belongs in the response.
 type ConfigHandler struct {
-	defaultNamespaceBaseIRI string
-	devLoginEnabled         bool
-	issueTrackerName        string
-	issueTrackerEnabled     bool
-	serviceNow              ServiceNowPublic
-	translation             TranslationPublic
-	assistant               AssistantPublic
-	conceptWriter           ConceptWriterPublic
-	questionWriter          QuestionWriterPublic
+	defaultNamespaceBaseIRI         string
+	devLoginEnabled                 bool
+	issueTrackerName                string
+	issueTrackerEnabled             bool
+	sessionHeartbeatIntervalSeconds int
+	serviceNow                      ServiceNowPublic
+	translation                     TranslationPublic
+	assistant                       AssistantPublic
+	conceptWriter                   ConceptWriterPublic
+	questionWriter                  QuestionWriterPublic
 }
 
 // TranslationPublic is the part of the translation settings the UI may see: whether a provider is
@@ -92,27 +93,29 @@ func (h *ConfigHandler) WithServiceNow(p ServiceNowPublic) *ConfigHandler {
 // NewConfigHandler snapshots the public settings out of cfg.
 func NewConfigHandler(cfg config.Config) *ConfigHandler {
 	return &ConfigHandler{
-		defaultNamespaceBaseIRI: cfg.DefaultNamespaceBaseIRI(),
-		devLoginEnabled:         cfg.DevLoginEnabled,
-		issueTrackerName:        cfg.IssueTrackerName,
-		issueTrackerEnabled:     cfg.IssueTrackerURLTemplate != "",
+		defaultNamespaceBaseIRI:         cfg.DefaultNamespaceBaseIRI(),
+		devLoginEnabled:                 cfg.DevLoginEnabled,
+		issueTrackerName:                cfg.IssueTrackerName,
+		issueTrackerEnabled:             cfg.IssueTrackerURLTemplate != "",
+		sessionHeartbeatIntervalSeconds: int(cfg.SessionHeartbeatInterval.Seconds()),
 	}
 }
 
 // Get replies `{"defaultNamespaceBaseIri", "devLoginEnabled", "issueTracker": {"name", "enabled"},
-// "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"}, "translation": {"enabled"},
-// "assistant": {"enabled"}, "conceptWriter": {"enabled"}, "questionWriter": {"enabled"}}`. The
-// tracker URL template itself is never exposed.
+// "sessionHeartbeatIntervalSeconds", "serviceNow": {"enabled", "name", "bulkCap", "syncEnabled"},
+// "translation": {"enabled"}, "assistant": {"enabled"}, "conceptWriter": {"enabled"},
+// "questionWriter": {"enabled"}}`. The tracker URL template itself is never exposed.
 func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"defaultNamespaceBaseIri": h.defaultNamespaceBaseIRI,
-		"devLoginEnabled":         h.devLoginEnabled,
-		"issueTracker":            map[string]any{"name": h.issueTrackerName, "enabled": h.issueTrackerEnabled},
-		"serviceNow":              h.serviceNow,
-		"translation":             h.translation,
-		"assistant":               h.assistant,
-		"conceptWriter":           h.conceptWriter,
-		"questionWriter":          h.questionWriter,
+		"defaultNamespaceBaseIri":         h.defaultNamespaceBaseIRI,
+		"devLoginEnabled":                 h.devLoginEnabled,
+		"issueTracker":                    map[string]any{"name": h.issueTrackerName, "enabled": h.issueTrackerEnabled},
+		"sessionHeartbeatIntervalSeconds": h.sessionHeartbeatIntervalSeconds,
+		"serviceNow":                      h.serviceNow,
+		"translation":                     h.translation,
+		"assistant":                       h.assistant,
+		"conceptWriter":                   h.conceptWriter,
+		"questionWriter":                  h.questionWriter,
 	})
 }

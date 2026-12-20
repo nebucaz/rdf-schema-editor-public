@@ -6,7 +6,9 @@
 	import SignInRequired from '#lib/components/SignInRequired.svelte';
 	import ActivityIndicator from '#lib/components/ActivityIndicator.svelte';
 	import { requestActivity } from '#lib/stores/request-activity.svelte.js';
+	import { sessionStore } from '#lib/stores/session-store.svelte.js';
 	import { devLogout } from '#lib/services/auth-client.js';
+	import { pollSessionExpired } from '#lib/services/session-heartbeat.js';
 	import favicon from '#lib/assets/favicon.svg';
 	import '../app.css';
 	import { ModeWatcher, toggleMode, mode } from 'mode-watcher';
@@ -25,7 +27,7 @@
 	import ExternalVocabularyManagementView from '#lib/components/ExternalVocabularyManagementView.svelte';
 	import ImportResultView from '#lib/components/ImportResultView.svelte';
 	import ImportTurtleDialog from '#lib/components/ImportTurtleDialog.svelte';
-	import { DEFAULT_NAMESPACE_BASE_IRI, DEV_LOGIN_ENABLED } from '#lib/config.js';
+	import { DEFAULT_NAMESPACE_BASE_IRI, DEV_LOGIN_ENABLED, SESSION_HEARTBEAT_INTERVAL_SECONDS } from '#lib/config.js';
 	import QueryConsoleView from '#lib/components/QueryConsoleView.svelte';
 	import MissingConceptsPanel from '#lib/components/MissingConceptsPanel.svelte';
 	import SettingsView from '#lib/components/SettingsView.svelte';
@@ -51,6 +53,11 @@
 	import WorkspaceImportResultView from '#lib/components/WorkspaceImportResultView.svelte';
 
 	let { children } = $props();
+
+	/** Considers both the load-time user and a session expiry flagged later by any client module's
+	 *  401 (STORY-001–003), so the header/menu and main content swap to `SignInRequired` without a
+	 *  navigation or reload. */
+	let signedIn = $derived(!!page.data.user && !sessionStore.expired);
 
 	let showNamespaceManagement = $state(false);
 	let showWorkspaceManagement = $state(false);
@@ -131,6 +138,31 @@
 		void namespaceStore.ensureLoaded();
 		void workspaceStore.ensureLoaded();
 		void externalVocabStore.ensureLoaded();
+	});
+
+	/** session-heartbeat STORY-004: while signed in, notices a gone-stale `Oglala` session on its
+	 *  own — without waiting for a user action to fail first — by polling GET /me on a configured
+	 *  interval, skipping ticks while the tab is hidden and polling immediately on becoming visible
+	 *  again. `markExpired()` is idempotent, so no guard is needed against a reactive 401 (from
+	 *  `auto-signin-redirect`) having already fired. */
+	$effect(() => {
+		if (!signedIn) return;
+
+		async function checkIfHidden() {
+			if (document.hidden) return;
+			if (await pollSessionExpired()) sessionStore.markExpired();
+		}
+
+		const interval = setInterval(checkIfHidden, SESSION_HEARTBEAT_INTERVAL_SECONDS * 1000);
+		function onVisibilityChange() {
+			if (!document.hidden) void checkIfHidden();
+		}
+		document.addEventListener('visibilitychange', onVisibilityChange);
+
+		return () => {
+			clearInterval(interval);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+		};
 	});
 
 	/** STORY-036: exports every registered namespace's three graphs as one N-Quads file, each
@@ -231,11 +263,11 @@
 <div class="app-container">
 	<header class="app-header">
 		<a href={appUrl('/')} class="app-title">RDF Schema Editor</a>
-		{#if page.data.user}
+		{#if signedIn}
 			<AppNav {routeView} />
 		{/if}
 		<div class="app-header-actions">
-			{#if page.data.user}
+			{#if signedIn}
 				{#if isValidationView}
 					<NamespaceFilter
 						namespaces={filterListedNamespaces(namespaceStore.namespaces)}
@@ -384,20 +416,27 @@
 			{/if}
 		</div>
 	</header>
-	{#if page.data.user && routeView.isPipelineArea}
+	{#if signedIn && routeView.isPipelineArea}
 		<PipelineSubNav
 			{routeView}
 			onOpenGuide={() => openDocumentation('pipeline-quick-start')}
 		/>
 	{/if}
 	<main class="app-main">
-		{#if page.data.user}
+		{#if signedIn}
 			{@render children()}
 		{:else}
-			<SignInRequired devLoginEnabled={DEV_LOGIN_ENABLED} onSignedIn={() => refreshAll()} />
+			<SignInRequired
+				devLoginEnabled={DEV_LOGIN_ENABLED}
+				onSignedIn={() => {
+					sessionStore.clear();
+					refreshAll();
+				}}
+				reason={sessionStore.expired ? 'expired' : 'none'}
+			/>
 		{/if}
 	</main>
-	{#if triplesPanel.open && page.data.user && routeView.canViewTriples}
+	{#if triplesPanel.open && signedIn && routeView.canViewTriples}
 		<TriplesPanel
 			scope={triplesPanel.request.scope}
 			namespaces={namespaceStore.namespaces}
@@ -439,7 +478,7 @@
 </Modal>
 
 <Modal isOpen={showProfile} title="Profile" onClose={() => (showProfile = false)}>
-	{#if page.data.user}
+	{#if signedIn}
 		<ProfileView user={page.data.user} />
 	{/if}
 </Modal>

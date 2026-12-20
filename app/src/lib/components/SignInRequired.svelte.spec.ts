@@ -28,4 +28,47 @@ describe('SignInRequired', () => {
 		expect((await screen.findByRole('alert')).textContent).toContain('dev login disabled');
 		expect(onSignedIn).not.toHaveBeenCalled();
 	});
+
+	it('does not say "reload" in the non-dev-login fallback copy', () => {
+		render(SignInRequired, { props: { devLoginEnabled: false, onSignedIn: vi.fn(), fetchFn: ok() } });
+		expect(document.body.textContent).not.toMatch(/reload/i);
+	});
+
+	describe('reason prop', () => {
+		it('shows no expiry notice by default, with dev login enabled', () => {
+			render(SignInRequired, { props: { devLoginEnabled: true, onSignedIn: vi.fn(), fetchFn: ok() } });
+			expect(screen.queryByRole('status')).toBeNull();
+		});
+
+		it('shows no expiry notice by default, with dev login disabled', () => {
+			render(SignInRequired, { props: { devLoginEnabled: false, onSignedIn: vi.fn(), fetchFn: ok() } });
+			expect(screen.queryByRole('status')).toBeNull();
+		});
+
+		it('shows no expiry notice when reason is explicitly "none"', () => {
+			render(SignInRequired, { props: { devLoginEnabled: true, onSignedIn: vi.fn(), fetchFn: ok(), reason: 'none' } });
+			expect(screen.queryByRole('status')).toBeNull();
+		});
+
+		it('shows a queryable expiry notice when reason is "expired", with dev login enabled', () => {
+			render(SignInRequired, { props: { devLoginEnabled: true, onSignedIn: vi.fn(), fetchFn: ok(), reason: 'expired' } });
+			const notice = screen.getByRole('status');
+			expect(notice.textContent).toMatch(/session expired/i);
+			expect(notice.className).not.toContain('login-error');
+		});
+
+		it('shows a queryable expiry notice when reason is "expired", with dev login disabled', () => {
+			render(SignInRequired, { props: { devLoginEnabled: false, onSignedIn: vi.fn(), fetchFn: ok(), reason: 'expired' } });
+			expect(screen.getByRole('status').textContent).toMatch(/session expired/i);
+		});
+
+		it('still shows the unrelated login-error alert on a failed login attempt, independent of reason', async () => {
+			const fetchFn = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ message: 'dev login disabled' }) }) as Response);
+			const onSignedIn = vi.fn();
+			render(SignInRequired, { props: { devLoginEnabled: true, onSignedIn, fetchFn, reason: 'expired' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Login with user role' }));
+			expect((await screen.findByRole('alert')).textContent).toContain('dev login disabled');
+			expect(screen.getByRole('status')).toBeTruthy();
+		});
+	});
 });

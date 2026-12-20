@@ -94,7 +94,7 @@ describe('loadRuntimeConfig (static-frontend STORY-011)', () => {
 		const result = await loadRuntimeConfig(
 			respond({ defaultNamespaceBaseIri: 'http://example.org/ns/schema#', devLoginEnabled: true })
 		);
-		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false, conceptWriterEnabled: false, questionWriterEnabled: false });
+		expect(result).toEqual({ ok: true, defaultNamespaceBaseIri: 'http://example.org/ns', devLoginEnabled: true, issueTracker: { name: '', enabled: false }, sessionHeartbeatIntervalSeconds: 600, serviceNow: { enabled: false, name: '', bulkCap: 0, syncEnabled: false }, translationEnabled: false, assistantEnabled: false, conceptWriterEnabled: false, questionWriterEnabled: false });
 	});
 
 	it('reports a failed request as an error', async () => {
@@ -143,6 +143,37 @@ describe('issue tracker config (STORY-386)', () => {
 	it('exposes SERVICE_NOW as off in tests', async () => {
 		const { SERVICE_NOW } = await import('./config');
 		expect(SERVICE_NOW.enabled).toBe(false);
+	});
+});
+
+describe('session heartbeat interval config (session-heartbeat STORY-002)', () => {
+	const reply = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+	const base = { defaultNamespaceBaseIri: 'http://x/ns', devLoginEnabled: false };
+
+	it('reads sessionHeartbeatIntervalSeconds from /api/config when present', async () => {
+		const { loadRuntimeConfig } = await import('./config');
+		expect(await loadRuntimeConfig(reply({ ...base, sessionHeartbeatIntervalSeconds: 120 }))).toMatchObject({
+			ok: true,
+			sessionHeartbeatIntervalSeconds: 120
+		});
+	});
+
+	it.each([
+		['absent', {}],
+		['zero', { sessionHeartbeatIntervalSeconds: 0 }],
+		['negative', { sessionHeartbeatIntervalSeconds: -5 }],
+		['not a number', { sessionHeartbeatIntervalSeconds: '120' }]
+	])('falls back to 600 when %s', async (_label, extra) => {
+		const { loadRuntimeConfig } = await import('./config');
+		expect(await loadRuntimeConfig(reply({ ...base, ...extra }))).toMatchObject({
+			ok: true,
+			sessionHeartbeatIntervalSeconds: 600
+		});
+	});
+
+	it('exposes SESSION_HEARTBEAT_INTERVAL_SECONDS as the default in tests', async () => {
+		const { SESSION_HEARTBEAT_INTERVAL_SECONDS } = await import('./config');
+		expect(SESSION_HEARTBEAT_INTERVAL_SECONDS).toBe(600);
 	});
 });
 

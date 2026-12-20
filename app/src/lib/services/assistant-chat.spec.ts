@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { askAssistant } from './assistant-chat';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const res = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -42,5 +47,14 @@ describe('askAssistant (graph-assistant STORY-005)', () => {
 		await expect(
 			askAssistant(fetchFn as unknown as typeof fetch, 'ctx', [{ role: 'user', content: 'Hi' }])
 		).rejects.toThrow(/500/);
+	});
+
+	it('throws a SessionExpiredError on a 401 response', async () => {
+		const fetchFn = vi.fn(async () => res(401, { message: 'Sign in required' }));
+		const err = await askAssistant(fetchFn as unknown as typeof fetch, 'ctx', [
+			{ role: 'user', content: 'Hi' }
+		]).catch((e) => e);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 });

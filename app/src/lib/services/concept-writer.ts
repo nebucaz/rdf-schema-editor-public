@@ -2,6 +2,7 @@
  *  here — this file only talks to the concept-writer route. Mirrors `translation.ts`'s
  *  `translateTexts` shape and error handling exactly. */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 
 const ENDPOINT = apiUrl('/conceptwriter/generate');
 
@@ -25,6 +26,7 @@ export async function generateConceptDefinitions(
 		throw new Error('Network error — alternatives were not generated.');
 	}
 	if (!response.ok) {
+		if (response.status === 401) throw sessionStore.markExpired();
 		let message = '';
 		try {
 			const data = (await response.json()) as { message?: unknown };

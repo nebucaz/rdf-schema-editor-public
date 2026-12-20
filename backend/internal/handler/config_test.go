@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nebucaz/rdf-schema-editor/backend/internal/config"
 )
@@ -25,7 +26,7 @@ func TestConfigHandler_Get(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewConfigHandler(config.Config{SchemaNamespace: tc.namespace, DevLoginEnabled: tc.devLogin, AuthJWTSecret: "s3", UserJWTSecret: "s4", GraphDBPassword: "pw"})
+			h := NewConfigHandler(config.Config{SchemaNamespace: tc.namespace, DevLoginEnabled: tc.devLogin, AuthJWTSecret: "s3", UserJWTSecret: "s4", GraphDBPassword: "pw", SessionHeartbeatInterval: 10 * time.Minute})
 			w := httptest.NewRecorder()
 			h.Get(w, httptest.NewRequest(http.MethodGet, "/config", nil))
 
@@ -42,8 +43,11 @@ func TestConfigHandler_Get(t *testing.T) {
 			if body["devLoginEnabled"] != tc.devLogin {
 				t.Errorf("devLoginEnabled = %v, want %v", body["devLoginEnabled"], tc.devLogin)
 			}
-			if len(body) != 8 {
-				t.Errorf("body = %v, want exactly eight fields (no secrets)", body)
+			if body["sessionHeartbeatIntervalSeconds"] != float64(600) {
+				t.Errorf("sessionHeartbeatIntervalSeconds = %v, want 600", body["sessionHeartbeatIntervalSeconds"])
+			}
+			if len(body) != 9 {
+				t.Errorf("body = %v, want exactly nine fields (no secrets)", body)
 			}
 		})
 	}

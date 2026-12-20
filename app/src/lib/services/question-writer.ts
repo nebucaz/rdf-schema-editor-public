@@ -3,11 +3,13 @@
  *  access here — this file only talks to the question-writer routes. Mirrors `concept-writer.ts`'s
  *  shape and error handling exactly, for both operations. */
 import { apiUrl } from '#lib/utils/urls.js';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
 
 const GENERATE_QUESTIONS_ENDPOINT = apiUrl('/questionwriter/generate-questions');
 const GENERATE_QUERY_ENDPOINT = apiUrl('/questionwriter/generate-query');
 
 async function errorMessageFor(response: Response): Promise<string> {
+	if (response.status === 401) throw sessionStore.markExpired();
 	let message = '';
 	try {
 		const data = (await response.json()) as { message?: unknown };

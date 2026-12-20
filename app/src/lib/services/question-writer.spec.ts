@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { generateCompetencyQuestions, generateCompetencyQuestionQuery } from './question-writer';
+import { isSessionExpiredError } from './session-expiry';
+import { sessionStore } from '#lib/stores/session-store.svelte.js';
+
+beforeEach(() => sessionStore.reset());
+afterEach(() => sessionStore.reset());
 
 const res = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -43,6 +48,15 @@ describe('generateCompetencyQuestions (competency-question-assistant STORY-009)'
 		await expect(generateCompetencyQuestions(fetchFn as unknown as typeof fetch, '', 'anything')).rejects.toThrow();
 		expect(fetchFn).not.toHaveBeenCalled();
 	});
+
+	it('throws a SessionExpiredError on a 401 response', async () => {
+		const fetchFn = vi.fn(async () => res(401, { message: 'Sign in required' }));
+		const err = await generateCompetencyQuestions(fetchFn as unknown as typeof fetch, 'Classes: Person', '').catch(
+			(e) => e
+		);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
+	});
 });
 
 describe('generateCompetencyQuestionQuery (competency-question-assistant STORY-009)', () => {
@@ -83,5 +97,14 @@ describe('generateCompetencyQuestionQuery (competency-question-assistant STORY-0
 		const fetchFn = vi.fn();
 		await expect(generateCompetencyQuestionQuery(fetchFn as unknown as typeof fetch, '')).rejects.toThrow();
 		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it('throws a SessionExpiredError on a 401 response', async () => {
+		const fetchFn = vi.fn(async () => res(401, { message: 'Sign in required' }));
+		const err = await generateCompetencyQuestionQuery(fetchFn as unknown as typeof fetch, 'Question: ...').catch(
+			(e) => e
+		);
+		expect(isSessionExpiredError(err)).toBe(true);
+		expect(sessionStore.expired).toBe(true);
 	});
 });

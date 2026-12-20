@@ -26,11 +26,16 @@ function createWorkspaceStore() {
 
 	/** Fetches once, the first time any consumer calls it; later calls are no-ops. Consumers that
 	 *  mutate workspaces (create/rename/delete) or trigger a full reload should call `refresh()`
-	 *  directly instead, to force a re-fetch. */
+	 *  directly instead, to force a re-fetch. A failed load must not be remembered (STORY-005: a
+	 *  401 while the session was expired must not permanently block every later caller, including
+	 *  the retry right after the user signs back in), so a rejection resets `initialized`. */
 	function ensureLoaded(): Promise<void> {
 		if (!initialized) {
 			initialized = true;
 			pending = refresh();
+			pending.catch(() => {
+				initialized = false;
+			});
 		}
 		return pending!;
 	}
