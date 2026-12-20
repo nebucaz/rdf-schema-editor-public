@@ -3794,7 +3794,7 @@
 			initialConceptIri={lastClassConcepts.get(editingNode.data.classIri) ?? ''}
 			gateFindings={editEntityGateFindings}
 			disjointWith={editEntityDisjoint}
-			disjointCandidates={(lastFetchedSchema?.classes ?? []).map((c) => ({ iri: c.iri, label: c.label, kind: 'class' as const }))}
+			disjointCandidates={(lastFetchedSchema?.classes ?? []).map((c) => ({ iri: c.iri, label: c.label, kind: 'class' as const, namespaceBaseIri: c.namespaceBaseIri }))}
 			onAddDisjoint={(partner) => handleAddDisjoint(editingNode.data.classIri, partner)}
 			onRemoveDisjoint={(partner) => handleRemoveDisjoint(editingNode.data.classIri, partner)}
 			submitLabel="Save"

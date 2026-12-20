@@ -8,6 +8,14 @@
  * GraphDB, so this is a `.svelte.ts` reactive singleton, same shape as `namespace-store.svelte.ts`.
  */
 import { sparqlConnector, type FetchedWorkspace } from '#lib/services/sparql-connector.js';
+import { extractLocalName } from '#lib/utils/iri.js';
+
+/** Mirrors every consumer's own `labelOf`/display fallback (`WorkspaceManagementView.svelte`,
+ *  the navbar `<select>`): a Workspace's `rdfs:label` is normally always set by `insertWorkspace`,
+ *  but sorting must use the same effective label that is actually shown, not a blank one. */
+function sortKey(ws: FetchedWorkspace): string {
+	return ws.label || extractLocalName(ws.iri);
+}
 
 function createWorkspaceStore() {
 	let workspaces = $state<FetchedWorkspace[]>([]);
@@ -18,7 +26,11 @@ function createWorkspaceStore() {
 	async function refresh(): Promise<void> {
 		loading = true;
 		try {
-			workspaces = await sparqlConnector.fetchWorkspaces();
+			// Sorted here, once, so every consumer (navbar `<select>`, `WorkspaceManagementView`'s list)
+			// gets an alphabetical order for free.
+			workspaces = (await sparqlConnector.fetchWorkspaces()).sort((a, b) =>
+				sortKey(a).localeCompare(sortKey(b))
+			);
 		} finally {
 			loading = false;
 		}

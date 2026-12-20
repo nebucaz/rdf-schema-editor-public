@@ -29,4 +29,18 @@ describe('namespaceStore', () => {
 
 		expect(namespaceStore.namespaces).toEqual([namespace]);
 	});
+
+	it('sorts namespaces alphabetically by prefix, regardless of fetch order', async () => {
+		const makeNs = (prefix: string): FetchedNamespace =>
+			({ baseIri: `http://example.org/${prefix}`, prefix } as FetchedNamespace);
+		vi.spyOn(sparqlConnector, 'fetchNamespaces').mockResolvedValueOnce([
+			makeNs('zeta'),
+			makeNs('alpha'),
+			makeNs('mu')
+		]);
+
+		await namespaceStore.refresh();
+
+		expect(namespaceStore.namespaces.map((ns) => ns.prefix)).toEqual(['alpha', 'mu', 'zeta']);
+	});
 });

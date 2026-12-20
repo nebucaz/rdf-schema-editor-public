@@ -332,10 +332,19 @@ export interface AssociationClassResult {
 }
 
 /** One classified triple from an `importTurtle` call — enough to show the user which
- *  subject/predicate pair it was and why it landed where it did (STORY-044). */
+ *  subject/predicate pair it was and why it landed where it did (STORY-044). `subject` is always
+ *  the exact IRI as written in the source file — `importTurtle` never rewrites a subject's IRI,
+ *  only chooses which namespace's named graphs to store it in (see `namespace`). */
 export interface ImportedTripleInfo {
 	subject: string;
 	predicate: string;
+	/** Base IRI of the namespace whose named graphs this triple was written to (or, for a
+	 *  duplicate/conflict, already found in) — the same resolution `importTurtle` itself uses
+	 *  (`findNamespaceOfSubject`, falling back to the caller's target namespace for a subject with
+	 *  no prior triples anywhere). Not necessarily a prefix of `subject`: an imported subject keeps
+	 *  its source IRI even when that IRI belongs to a different namespace (or none the editor knows
+	 *  about) than the one its triples are stored under. */
+	namespace: string;
 }
 
 /** Result of `importTurtle` (STORY-044): every parsed triple lands in exactly one bucket —
@@ -768,6 +777,12 @@ export interface NameableEntity {
 	iri: string;
 	label: string;
 	kind: NameableEntityKind;
+	/** Base IRI of the namespace this entity's own graph was read from (see `FetchedClass.namespaceBaseIri`),
+	 *  when known — fix-import: lets a consumer attribute the entity to its namespace directly instead of
+	 *  re-deriving it by matching the IRI's own authority against a namespace's base IRI, which silently
+	 *  fails for e.g. a Turtle-imported class whose literal IRI uses a different authority than the
+	 *  namespace it was filed under. Absent for kinds with no such attribution yet (`relationInstance`). */
+	namespaceBaseIri?: string;
 }
 
 /** The object of a fact (query-workbench STORY-181): an IRI (a relation) or a literal (an attribute
@@ -10771,7 +10786,11 @@ export class SparqlConnector {
 		const duplicates: ImportedTripleInfo[] = [];
 		const conflicts: ImportedTripleInfo[] = [];
 		for (const q of newQuads) {
-			const info: ImportedTripleInfo = { subject: q.subject.value, predicate: q.predicate.value };
+			const info: ImportedTripleInfo = {
+				subject: q.subject.value,
+				predicate: q.predicate.value,
+				namespace: namespaceOfSubject(q.subject)
+			};
 			if (existingQuadKeys.has(quadKey(q))) {
 				duplicates.push(info);
 				continue;

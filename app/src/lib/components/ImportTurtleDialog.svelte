@@ -87,8 +87,10 @@
 			</select>
 		</label>
 		<p class="hint">
-			Schema, shapes and data in the file are written to this namespace's graphs, unless a subject
-			already exists in another namespace.
+			Schema, shapes and data in the file are written to this namespace's named graphs, unless a
+			subject already exists in another namespace. Subject IRIs from the file are kept exactly as
+			written — they are never rewritten to match this namespace, even if they look like they
+			belong to a different one.
 		</p>
 
 		<div

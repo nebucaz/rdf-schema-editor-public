@@ -37,7 +37,8 @@ export const OWL = {
 	Class: `${OWL_NS}Class`,
 	DatatypeProperty: `${OWL_NS}DatatypeProperty`,
 	ObjectProperty: `${OWL_NS}ObjectProperty`,
-	AnnotationProperty: `${OWL_NS}AnnotationProperty`
+	AnnotationProperty: `${OWL_NS}AnnotationProperty`,
+	Ontology: `${OWL_NS}Ontology`
 };
 export const SH = {
 	NodeShape: `${SH_NS}NodeShape`,

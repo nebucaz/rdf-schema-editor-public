@@ -86,6 +86,36 @@ describe('EntityForm — existing-element picker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Add Existing' }));
 		expect(props.onSelectExisting).toHaveBeenCalledWith(aroBla);
 	});
+
+	/** fix-import: a Turtle-imported class keeps the literal IRI of the ontology it came from, which
+	 *  need not share an authority with the registered namespace its triples were filed under (graph
+	 *  membership, not IRI prefix, decides that) — `namespaceBaseIri` must still resolve its prefix. */
+	it('resolves the namespace of an entity whose IRI uses a different authority than its namespace (fix-import)', async () => {
+		const imported: NameableEntity = {
+			iri: 'https://ontology.abc.ch/enterprise/core/v0.1#Entity',
+			label: 'Entity',
+			kind: 'class',
+			namespaceBaseIri: CORE
+		};
+		setup({ existingOptions: [imported] });
+		await type('Entity');
+		const options = pickerOptions();
+		expect(options).toHaveLength(1);
+		expect(options[0].textContent).toContain('core');
+	});
+
+	it('still shows no namespace tag when neither namespaceBaseIri nor the IRI itself matches any registered namespace', async () => {
+		const orphan: NameableEntity = {
+			iri: 'https://ontology.abc.ch/enterprise/core/v0.1#Entity',
+			label: 'Entity',
+			kind: 'class'
+		};
+		setup({ existingOptions: [orphan] });
+		await type('Entity');
+		const options = pickerOptions();
+		expect(options).toHaveLength(1);
+		expect(options[0].textContent?.trim()).toBe('Entity Class');
+	});
 });
 
 describe('EntityForm — defining concept (ontology-pipeline STORY-325)', () => {

@@ -181,11 +181,14 @@ export function checkStructural(
 	// relation-assertions Story 003: `RDF.Statement` is an external RDF-vocabulary meta-type, like
 	// the OWL/SHACL ones above — a reified relation's `<stmt> a rdf:Statement` triple must not be
 	// held to the "declared local owl:Class" bar the loop below applies to individuals.
+	// fix-import: `OWL.Ontology` is the same kind of external meta-type — a standard Turtle
+	// ontology header (`<iri> a owl:Ontology`) must not be held to that bar either.
 	const recognizedTypeObjects = new Set<string>([
 		OWL.Class,
 		OWL.DatatypeProperty,
 		OWL.ObjectProperty,
 		OWL.AnnotationProperty,
+		OWL.Ontology,
 		SH.NodeShape,
 		SH.SPARQLConstraint,
 		RDF.Statement

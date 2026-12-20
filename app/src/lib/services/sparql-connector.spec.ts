@@ -2763,10 +2763,10 @@ describe('SparqlConnector — generic instance assertion editor (data-catalog St
 		const result = await connector.fetchNameableEntities();
 
 		expect(result).toEqual([
-			{ iri: 'urn:C', label: 'C', kind: 'class' },
-			{ iri: 'urn:A', label: 'C.A', kind: 'attribute' },
-			{ iri: 'urn:R', label: 'R', kind: 'relation' },
-			{ iri: 'urn:I', label: 'I', kind: 'individual' }
+			{ iri: 'urn:C', label: 'C', kind: 'class', namespaceBaseIri: NS_CORE },
+			{ iri: 'urn:A', label: 'C.A', kind: 'attribute', namespaceBaseIri: NS_CORE },
+			{ iri: 'urn:R', label: 'R', kind: 'relation', namespaceBaseIri: NS_CORE },
+			{ iri: 'urn:I', label: 'I', kind: 'individual', namespaceBaseIri: NS_CORE }
 		]);
 	});
 
@@ -7686,8 +7686,12 @@ describe('SparqlConnector — importTurtle (STORY-044)', () => {
 			 <${personIri}> a owl:Class ; rdfs:label "Person" .`
 		);
 
-		expect(summary.duplicates).toEqual([{ subject: personIri, predicate: RDF.type }]);
-		expect(summary.inserted).toEqual([{ subject: personIri, predicate: RDFS.label }]);
+		expect(summary.duplicates).toEqual([
+			{ subject: personIri, predicate: RDF.type, namespace: DEFAULT_NAMESPACE_BASE_IRI }
+		]);
+		expect(summary.inserted).toEqual([
+			{ subject: personIri, predicate: RDFS.label, namespace: DEFAULT_NAMESPACE_BASE_IRI }
+		]);
 		expect(summary.conflicts).toHaveLength(0);
 		expect(updates).toHaveLength(1);
 		const schemaBlock = graphBlockBody(updates[0], DEFAULT_GRAPHS.schema);
@@ -7715,7 +7719,9 @@ describe('SparqlConnector — importTurtle (STORY-044)', () => {
 			`@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <${personIri}> rdfs:label "New Label" .`
 		);
 
-		expect(summary.conflicts).toEqual([{ subject: personIri, predicate: RDFS.label }]);
+		expect(summary.conflicts).toEqual([
+			{ subject: personIri, predicate: RDFS.label, namespace: DEFAULT_NAMESPACE_BASE_IRI }
+		]);
 		expect(summary.inserted).toHaveLength(0);
 		expect(summary.duplicates).toHaveLength(0);
 		expect(updates).toHaveLength(0); // nothing to insert; the existing triple is left untouched
@@ -7835,7 +7841,7 @@ describe('SparqlConnector — importWorkspaceBundle (workspace-export STORY-092)
 		const addWorkspaceMemberSpy = vi.spyOn(connector, 'addWorkspaceMember').mockResolvedValue(undefined);
 		const ensureNoteAtIriSpy = vi.spyOn(connector, 'ensureNoteAtIri').mockResolvedValue(undefined);
 		const importTurtleSpy = vi.spyOn(connector, 'importTurtle').mockResolvedValue({
-			inserted: [{ subject: personIri, predicate: RDF.type }],
+			inserted: [{ subject: personIri, predicate: RDF.type, namespace: DEFAULT_NAMESPACE_BASE_IRI }],
 			duplicates: [],
 			conflicts: []
 		});
@@ -7850,7 +7856,11 @@ describe('SparqlConnector — importWorkspaceBundle (workspace-export STORY-092)
 		expect(importTurtleSpy).toHaveBeenCalledTimes(1);
 
 		expect(summary).toEqual({
-			schema: { inserted: [{ subject: personIri, predicate: RDF.type }], duplicates: [], conflicts: [] },
+			schema: {
+				inserted: [{ subject: personIri, predicate: RDF.type, namespace: DEFAULT_NAMESPACE_BASE_IRI }],
+				duplicates: [],
+				conflicts: []
+			},
 			namespaces: { inserted: 1, alreadyPresent: 0 },
 			workspaces: { inserted: 1, alreadyPresent: 0 },
 			memberships: { inserted: 1, alreadyPresent: 0 },
@@ -7866,7 +7876,11 @@ describe('SparqlConnector — importWorkspaceBundle (workspace-export STORY-092)
 		vi.spyOn(connector, 'ensureWorkspace').mockResolvedValue(undefined);
 		vi.spyOn(connector, 'addWorkspaceMember').mockResolvedValue(undefined);
 		vi.spyOn(connector, 'ensureNoteAtIri').mockResolvedValue(undefined);
-		vi.spyOn(connector, 'importTurtle').mockResolvedValue({ inserted: [], duplicates: [{ subject: personIri, predicate: RDF.type }], conflicts: [] });
+		vi.spyOn(connector, 'importTurtle').mockResolvedValue({
+			inserted: [],
+			duplicates: [{ subject: personIri, predicate: RDF.type, namespace: DEFAULT_NAMESPACE_BASE_IRI }],
+			conflicts: []
+		});
 
 		const summary = await connector.importWorkspaceBundle(fullBundleText());
 
@@ -7991,7 +8005,7 @@ describe('SparqlConnector — importWorkspaceBundle (workspace-export STORY-092)
 
 		expect(summary.namespaces).toEqual({ inserted: 1, alreadyPresent: 0 });
 		expect(summary.schema.inserted).toEqual(
-			expect.arrayContaining([{ subject: otherClassIri, predicate: RDF.type }])
+			expect.arrayContaining([{ subject: otherClassIri, predicate: RDF.type, namespace: otherNsBase }])
 		);
 
 		const insertUpdate = updates.find((u) => u.includes(otherClassIri) && u.includes('INSERT DATA'));

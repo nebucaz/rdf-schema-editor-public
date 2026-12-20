@@ -10,14 +10,15 @@ import type { FetchedSchema, NameableEntity } from './sparql-connector';
 export function nameableEntitiesFromSchema(schema: FetchedSchema): NameableEntity[] {
 	const classLabelByIri = new Map(schema.classes.map((c) => [c.iri, c.label]));
 	const all: NameableEntity[] = [
-		...schema.classes.map((c) => ({ iri: c.iri, label: c.label, kind: 'class' as const })),
+		...schema.classes.map((c) => ({ iri: c.iri, label: c.label, kind: 'class' as const, namespaceBaseIri: c.namespaceBaseIri })),
 		...schema.datatypeProperties.map((p) => ({
 			iri: p.iri,
 			label: classLabelByIri.has(p.domain) ? `${classLabelByIri.get(p.domain)}.${p.label}` : p.label,
-			kind: 'attribute' as const
+			kind: 'attribute' as const,
+			namespaceBaseIri: p.namespaceBaseIri
 		})),
-		...schema.objectProperties.map((p) => ({ iri: p.iri, label: p.label, kind: 'relation' as const })),
-		...schema.individuals.map((i) => ({ iri: i.iri, label: i.label, kind: 'individual' as const }))
+		...schema.objectProperties.map((p) => ({ iri: p.iri, label: p.label, kind: 'relation' as const, namespaceBaseIri: p.namespaceBaseIri })),
+		...schema.individuals.map((i) => ({ iri: i.iri, label: i.label, kind: 'individual' as const, namespaceBaseIri: i.namespaceBaseIri }))
 	];
 	return all;
 }

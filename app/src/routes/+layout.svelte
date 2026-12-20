@@ -549,7 +549,7 @@
 	{#if importError}
 		<p class="import-error">{importError}</p>
 	{:else if importSummary}
-		<ImportResultView summary={importSummary} />
+		<ImportResultView summary={importSummary} namespaces={namespaceStore.namespaces} />
 	{/if}
 </Modal>
 
@@ -564,7 +564,7 @@
 	{#if workspaceImportError}
 		<p class="import-error">{workspaceImportError}</p>
 	{:else if workspaceImportSummary}
-		<WorkspaceImportResultView summary={workspaceImportSummary} />
+		<WorkspaceImportResultView summary={workspaceImportSummary} namespaces={namespaceStore.namespaces} />
 	{/if}
 </Modal>
 

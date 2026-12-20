@@ -21,7 +21,11 @@ function createNamespaceStore() {
 	async function refresh(): Promise<void> {
 		loading = true;
 		try {
-			namespaces = await sparqlConnector.fetchNamespaces();
+			// Sorted here, once, so every consumer (navbar `<select>`, `NamespaceManagementView`'s list,
+			// every namespace-picker dropdown fed by `namespaceOptions`) gets an alphabetical order for free.
+			namespaces = (await sparqlConnector.fetchNamespaces()).sort((a, b) =>
+				a.prefix.localeCompare(b.prefix)
+			);
 		} finally {
 			loading = false;
 		}

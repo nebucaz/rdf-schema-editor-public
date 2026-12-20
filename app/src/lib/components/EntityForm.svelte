@@ -193,11 +193,20 @@
 		anyURI: 'url'
 	};
 
-	/** Registered-namespace prefix an element's IRI belongs to (`<base>#x` instances, `<base>/schema#x`
-	 *  classes), so same-named elements in different namespaces stay distinguishable in the lookup. */
-	function namespaceLabel(elementIri: string): string {
+	/** Registered-namespace prefix an element belongs to, so same-named elements in different
+	 *  namespaces stay distinguishable in the lookup. Prefers the entity's own `namespaceBaseIri`
+	 *  (graph-sourced, always correct) when present; falls back to matching the IRI's own authority
+	 *  against each namespace's base IRI (`<base>#x` instances, `<base>/schema#x` classes) for
+	 *  entities that don't carry it — fix-import: the fallback silently finds nothing for e.g. a
+	 *  Turtle-imported class whose literal IRI uses a different authority than the namespace it was
+	 *  filed under, which is why the tagged field is checked first. */
+	function namespaceLabel(entity: Pick<NameableEntity, 'iri' | 'namespaceBaseIri'>): string {
+		if (entity.namespaceBaseIri) {
+			const direct = namespaceOptions.find((n) => n.baseIri === entity.namespaceBaseIri);
+			if (direct) return direct.prefix;
+		}
 		const ns = namespaceOptions
-			.filter((n) => elementIri.startsWith(`${n.baseIri}#`) || elementIri.startsWith(`${n.baseIri}/`))
+			.filter((n) => entity.iri.startsWith(`${n.baseIri}#`) || entity.iri.startsWith(`${n.baseIri}/`))
 			.sort((a, b) => b.baseIri.length - a.baseIri.length)[0];
 		return ns?.prefix ?? '';
 	}
@@ -209,9 +218,11 @@
 	let pickerOpen = $state(false);
 	let activeIndex = $state(-1);
 
-	/** Whether `iri` is minted under `base` (instances `<base>#x`, classes possibly `<base>/schema#x`). */
-	function inNamespace(iri: string, base: string): boolean {
-		return iri.startsWith(`${base}#`) || iri.startsWith(`${base}/`);
+	/** Whether `entity` belongs to namespace `base` — same tagged-field-first, IRI-prefix-fallback
+	 *  order as `namespaceLabel` above, and for the same reason. */
+	function inNamespace(entity: Pick<NameableEntity, 'iri' | 'namespaceBaseIri'>, base: string): boolean {
+		if (entity.namespaceBaseIri) return entity.namespaceBaseIri === base;
+		return entity.iri.startsWith(`${base}#`) || entity.iri.startsWith(`${base}/`);
 	}
 
 	const MAX_PICKER_ROWS = 50;
@@ -261,7 +272,7 @@
 	 *  there would be a duplicate, so only "Add Existing" is offered. */
 	let matchInSelectedNamespace = $derived(
 		namespaceBaseIri
-			? (pickedExisting ? [pickedExisting] : nameMatches).find((o) => inNamespace(o.iri, namespaceBaseIri))
+			? (pickedExisting ? [pickedExisting] : nameMatches).find((o) => inNamespace(o, namespaceBaseIri))
 			: undefined
 	);
 	/** An explicit pick wins; otherwise the same-named entry in the selected namespace, else the first. */
@@ -358,7 +369,7 @@
 				>
 					{o.label}
 					<span class="picker-meta">
-						{existingKindLabels[o.kind] ?? o.kind}{#if namespaceLabel(o.iri)} · {namespaceLabel(o.iri)}{/if}
+						{existingKindLabels[o.kind] ?? o.kind}{#if namespaceLabel(o)} · {namespaceLabel(o)}{/if}
 					</span>
 				</li>
 			{/each}
@@ -366,7 +377,7 @@
 	{/if}
 	{#if matchedExisting}
 		<p class="hint">
-			A {existingKindLabels[matchedExisting.kind]?.toLowerCase() ?? matchedExisting.kind} named "{matchedExisting.label}"{#if namespaceLabel(matchedExisting.iri)} ({namespaceLabel(matchedExisting.iri)}){/if}
+			A {existingKindLabels[matchedExisting.kind]?.toLowerCase() ?? matchedExisting.kind} named "{matchedExisting.label}"{#if namespaceLabel(matchedExisting)} ({namespaceLabel(matchedExisting)}){/if}
 			{#if canAddNew}
 				already exists in another namespace — add that one, or create a new one in the selected namespace.
 			{:else}
@@ -470,7 +481,7 @@
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
 						<li role="option" aria-selected="false" onclick={() => addDisjoint(c)}>
 							{c.label}
-							{#if namespaceLabel(c.iri)}<span class="picker-meta">{namespaceLabel(c.iri)}</span>{/if}
+							{#if namespaceLabel(c)}<span class="picker-meta">{namespaceLabel(c)}</span>{/if}
 						</li>
 					{/each}
 				</ul>

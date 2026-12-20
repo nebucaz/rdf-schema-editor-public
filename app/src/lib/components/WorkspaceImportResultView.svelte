@@ -4,9 +4,11 @@
 
 	interface Props {
 		summary: WorkspaceImportSummary;
+		/** See `ImportResultView`'s own doc — passed straight through. */
+		namespaces?: { baseIri: string; prefix: string }[];
 	}
 
-	let { summary }: Props = $props();
+	let { summary, namespaces = [] }: Props = $props();
 
 	const buckets: { label: string; value: WorkspaceImportBucketSummary }[] = $derived([
 		{ label: 'Namespace', value: summary.namespaces },
@@ -18,7 +20,7 @@
 
 <div class="workspace-import-result">
 	<p class="section-label">Schema/shapes content:</p>
-	<ImportResultView summary={summary.schema} />
+	<ImportResultView summary={summary.schema} {namespaces} />
 
 	<p class="section-label">Workspace bundle content:</p>
 	<ul class="bucket-counts">

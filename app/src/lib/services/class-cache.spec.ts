@@ -15,6 +15,6 @@ describe('addClassToSchema', () => {
 
 	it('makes the new class show up in the Add Entity lookup', () => {
 		const options = addableElementsFromSchema(addClassToSchema(empty, cls));
-		expect(options).toEqual([{ iri: cls.iri, label: 'Bladibla', kind: 'class' }]);
+		expect(options).toEqual([{ iri: cls.iri, label: 'Bladibla', kind: 'class', namespaceBaseIri: cls.namespaceBaseIri }]);
 	});
 });

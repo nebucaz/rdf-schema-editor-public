@@ -30,9 +30,21 @@ describe('addableElementsFromSchema', () => {
 	it('keeps only classes and individuals, with the same labels', () => {
 		const result = addableElementsFromSchema(schema);
 		expect(result.map((e) => e.kind).every((k) => k === 'class' || k === 'individual')).toBe(true);
-		expect(result.find((e) => e.iri === 'urn:Person')).toEqual({ iri: 'urn:Person', label: 'Person', kind: 'class' });
-		expect(result.find((e) => e.iri === 'urn:ada')).toEqual({ iri: 'urn:ada', label: 'Ada', kind: 'individual' });
+		expect(result.find((e) => e.iri === 'urn:Person')).toEqual({ iri: 'urn:Person', label: 'Person', kind: 'class', namespaceBaseIri: NS });
+		expect(result.find((e) => e.iri === 'urn:ada')).toEqual({ iri: 'urn:ada', label: 'Ada', kind: 'individual', namespaceBaseIri: NS });
 		expect(result.some((e) => e.iri === 'urn:name' || e.iri === 'urn:worksFor')).toBe(false);
+	});
+
+	it('tags every entity with the namespace its own graph was read from (fix-import)', () => {
+		// A class minted under a foreign authority (e.g. a Turtle-imported ontology) but filed, by
+		// graph, under a different registered namespace — namespaceBaseIri must follow the graph, not
+		// the IRI's own authority, since consumers like EntityForm's namespace-matching rely on it.
+		const foreign = {
+			...schema,
+			classes: [...schema.classes, { iri: 'https://ontology.abc.ch/enterprise/core/v0.1#Entity', label: 'Entity', comment: null, namespaceBaseIri: NS }]
+		} as unknown as FetchedSchema;
+		const result = addableElementsFromSchema(foreign);
+		expect(result.find((e) => e.iri === 'https://ontology.abc.ch/enterprise/core/v0.1#Entity')?.namespaceBaseIri).toBe(NS);
 	});
 
 	it('equals what fetchAddableWorkspaceElements returns for the same data, including deduplication', async () => {

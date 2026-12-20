@@ -136,6 +136,15 @@ describe('checkStructural (STORY-013)', () => {
 		).toBe(true);
 	});
 
+	it('accepts an owl:Ontology header without requiring it declared as owl:Class (fix-import)', () => {
+		const quads = parseTurtle(`
+			${PREFIXES}
+			<urn:MyOntology> a owl:Ontology ; rdfs:label "My Ontology" ; owl:versionInfo "0.1.0" .
+			<urn:Person> a owl:Class .
+		`);
+		expect(checkStructural(quads)).toEqual([]);
+	});
+
 	it('accepts an owl:AnnotationProperty declaration (the app declares backstageKind this way)', () => {
 		const quads = parseTurtle(`
 			${PREFIXES}

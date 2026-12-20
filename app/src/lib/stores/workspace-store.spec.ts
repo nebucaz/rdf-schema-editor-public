@@ -23,4 +23,44 @@ describe('workspaceStore', () => {
 
 		expect(workspaceStore.workspaces).toEqual([workspace]);
 	});
+
+	it('sorts workspaces alphabetically by label, regardless of fetch order', async () => {
+		const makeWs = (iri: string, label: string): FetchedWorkspace => ({
+			iri,
+			label,
+			defaultNamespaceBaseIri: null
+		});
+		vi.spyOn(sparqlConnector, 'fetchWorkspaces').mockResolvedValueOnce([
+			makeWs('http://example.org/ws/1', 'Zeta Diagram'),
+			makeWs('http://example.org/ws/2', 'Alpha Diagram'),
+			makeWs('http://example.org/ws/3', 'Mu Diagram')
+		]);
+
+		await workspaceStore.refresh();
+
+		expect(workspaceStore.workspaces.map((ws) => ws.label)).toEqual([
+			'Alpha Diagram',
+			'Mu Diagram',
+			'Zeta Diagram'
+		]);
+	});
+
+	it('falls back to the IRI local name to sort a Workspace with no label', async () => {
+		const makeWs = (iri: string, label: string): FetchedWorkspace => ({
+			iri,
+			label,
+			defaultNamespaceBaseIri: null
+		});
+		vi.spyOn(sparqlConnector, 'fetchWorkspaces').mockResolvedValueOnce([
+			makeWs('http://example.org/ws/Zebra', 'Named'),
+			makeWs('http://example.org/ws/Apple', '')
+		]);
+
+		await workspaceStore.refresh();
+
+		expect(workspaceStore.workspaces.map((ws) => ws.iri)).toEqual([
+			'http://example.org/ws/Apple',
+			'http://example.org/ws/Zebra'
+		]);
+	});
 });
