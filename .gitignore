@@ -6,3 +6,7 @@ threat-model/
 
 # docker compose variables (BACKEND_AUTH_TOKEN) — see .env.example
 /.env
+
+# Python (scripts/)
+__pycache__/
+*.pyc

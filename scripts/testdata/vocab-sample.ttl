@@ -1,0 +1,49 @@
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+<https://example.org/vocab/scheme/foundation> a skos:ConceptScheme ;
+  skos:prefLabel "Enterprise Foundation"@en ;
+  dcterms:description "Vorgeschlagenes Concept Scheme; fachlicher Owner noch nicht bestätigt."@de .
+
+<https://example.org/vocab/scheme/merge-test> a skos:ConceptScheme ;
+  skos:prefLabel "Merge Test Scheme"@en ;
+  rdfs:comment "Existing comment."@de ;
+  dcterms:description "Additional description."@de .
+
+<https://example.org/vocab/other/untouched> dcterms:description "Should stay untouched."@en .
+
+<https://example.org/vocab/statement/R999> a rdf:Statement ;
+  rdf:subject <https://example.org/vocab/concept/PF-EC-002> ;
+  rdf:predicate skos:narrower ;
+  rdf:object <https://example.org/vocab/concept/PF-EC-003> ;
+  rdfs:comment "Reverse relation note."@en ;
+  dcterms:description "Second draft note."@en .
+
+<https://example.org/vocab/concept/PF-EC-002> skos:narrower <https://example.org/vocab/concept/PF-EC-003> .
+
+<https://example.org/vocab/statement/R001> a rdf:Statement ;
+  rdf:subject <https://example.org/vocab/concept/PF-EC-003> ;
+  rdf:predicate skos:broader ;
+  rdf:object <https://example.org/vocab/concept/PF-EC-002> ;
+  rdfs:comment "Organizational Unit is narrower than Organization; to be confirmed."@en ;
+  dcterms:description "Draft, not released"@en .
+
+<https://example.org/vocab/concept/PF-EC-003> skos:broader <https://example.org/vocab/concept/PF-EC-002> .
+
+<https://example.org/vocab/concept/PF-EC-002> a skos:Concept ;
+  skos:notation "PF-EC-002" ;
+  skos:prefLabel "Organization"@en ;
+  skos:definition "An organized entity with a defined purpose and responsibilities."@en ;
+  skos:inScheme <https://example.org/vocab/scheme/foundation> ;
+  dcterms:subject "Human Resources"@en ;
+  skos:scopeNote "Core"@en .
+
+<https://example.org/vocab/concept/PF-EC-003> a skos:Concept ;
+  skos:notation "PF-EC-003" ;
+  skos:prefLabel "Organizational Unit"@en ;
+  skos:definition "A structural part of an organization."@en ;
+  skos:inScheme <https://example.org/vocab/scheme/foundation> ;
+  dcterms:subject "Human Resources"@en ;
+  skos:editorialNote "Pre-existing editorial note."@en .
