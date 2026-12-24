@@ -191,6 +191,17 @@ export function namespaceOfVocabGraph(graphIri: string): string | null {
 	return graphIri.endsWith(suffix) ? graphIri.slice(0, -suffix.length) : null;
 }
 
+/** The reverse of `namespaceGraphs(base).schema`/`.shapes` (class-instances STORY-689/690): given a
+ *  graph IRI, returns its owning namespace's base IRI if it is a `/schema` or `/shapes` graph, else
+ *  `null` — mirrors `namespaceOfVocabGraph`, used to report a class/property/node-shape row's owning
+ *  namespace instead of the raw TBox/shapes graph it was found in. */
+export function namespaceOfConstructGraph(graphIri: string): string | null {
+	for (const suffix of ['/schema', '/shapes']) {
+		if (graphIri.endsWith(suffix)) return graphIri.slice(0, -suffix.length);
+	}
+	return null;
+}
+
 /** A concept/scheme/collection IRI (`<base>/vocab#Local`, minted by `conceptIri`/`conceptSchemeIri`/
  *  `collectionIri` in `iri.ts`) already encodes its owning vocabulary namespace, so the ConceptPicker
  *  (ontology-pipeline STORY-664) can show which vocabulary a merged concept came from without a server

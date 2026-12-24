@@ -8,6 +8,7 @@
  */
 import { appUrl } from '#lib/utils/urls.js';
 import { SKOS } from '#lib/utils/iri.js';
+import { OWL, SH } from '#lib/services/turtle.js';
 
 /** The "Filter by class" facet value that selects individuals without any class (`?class=` in the URL). */
 export const UNCLASSIFIED_FACET = 'urn:rse:unclassified';
@@ -17,6 +18,30 @@ export const UNCLASSIFIED_FACET = 'urn:rse:unclassified';
  *  real `rdf:type` to match), which is also exactly what `searchIndividuals` binds `?type` to for a
  *  concept row, so no extra translation is needed anywhere this value flows through. */
 export const CONCEPT_FACET = SKOS.Concept;
+
+// -- Schema/vocabulary construct facets (class-instances STORY-691, gated on the STORY-687/688 toggle) --
+
+/** Selects `owl:Class` rows (class-instances STORY-689) — the real `owl:Class` IRI itself, exactly
+ *  what `searchIndividuals`'s class UNION arm binds `?type` to, same precedent as `CONCEPT_FACET`. */
+export const CLASS_FACET = OWL.Class;
+
+/** Selects `owl:ObjectProperty`/`owl:DatatypeProperty` rows (class-instances STORY-690) as one combined
+ *  option (Confirmed Decision: "one switch, not five" extended to the dropdown — a property's real
+ *  `rdf:type` is one of two different IRIs, so unlike the other four sentinels this one is a made-up
+ *  `urn:` value, like `UNCLASSIFIED_FACET`'s): the identities page expands it to a `classIris` filter
+ *  matching either real type before calling `searchIndividuals`. */
+export const PROPERTY_FACET = 'urn:rse:property';
+
+/** Selects `sh:NodeShape` rows (class-instances STORY-690) — never `sh:PropertyShape`, which is always
+ *  a blank node in this app and so can never appear as a row in the first place. */
+export const NODE_SHAPE_FACET = SH.NodeShape;
+
+/** Selects `skos:ConceptScheme` rows (class-instances STORY-690). */
+export const CONCEPT_SCHEME_FACET = SKOS.ConceptScheme;
+
+/** Selects `skos:Collection` rows (class-instances STORY-690) — the plain (non-ordered) collection
+ *  type; see `searchIndividuals`'s collection arm for `skos:OrderedCollection`. */
+export const COLLECTION_FACET = SKOS.Collection;
 
 export interface IdentitySearchUrlParams {
 	query: string;

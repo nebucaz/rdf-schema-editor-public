@@ -48,7 +48,7 @@ describe('round trip with the workforce thesaurus (STORY-419)', () => {
 		const got = triples(new Parser().parse(exported));
 		expect([...got].filter((t) => !expected.has(t))).toEqual([]);
 		expect([...expected].filter((t) => !got.has(t))).toEqual([]);
-		const collections = collectionsFromQuads(new Parser().parse(exported));
+		const { collections } = collectionsFromQuads(new Parser().parse(exported));
 		expect(collections.find((x) => x.iri.endsWith('OnboardingCollection'))).toMatchObject({ ordered: true, members: [`${FIXTURE_BASE}#Employee`, `${FIXTURE_BASE}#Manager`] });
 	});
 

@@ -5,7 +5,7 @@
  */
 import { DataFactory, type Quad } from 'n3';
 import { SKOS, collectionIri } from '#lib/utils/iri.js';
-import type { LangText } from './skos-concept';
+import type { DefaultedLiteral, LangText } from './skos-concept';
 
 export { collectionIri };
 
@@ -104,9 +104,24 @@ export function collectionToQuads(c: SkosCollection, nodeId?: (index: number) =>
 	return quads;
 }
 
+export interface CollectionsFromQuadsOptions {
+	/** Tags an untagged `skos:prefLabel` with this language, identically to `parseSkosTurtle`'s
+	 *  `options.language` (skos-support STORY-683); an already-tagged one is left untouched. */
+	language?: string;
+}
+
+export interface CollectionsFromQuads {
+	collections: SkosCollection[];
+	/** Every `skos:prefLabel` the default language tagged (import-lang STORY-685); empty when
+	 *  `options.language` is omitted. */
+	defaultedLiterals: DefaultedLiteral[];
+}
+
 /** Reads collections back from parsed Turtle; the inverse of `collectionToQuads`. */
-export function collectionsFromQuads(quads: Quad[]): SkosCollection[] {
+export function collectionsFromQuads(quads: Quad[], options: CollectionsFromQuadsOptions = {}): CollectionsFromQuads {
+	const defaultLang = options.language ?? '';
 	const out = new Map<string, SkosCollection>();
+	const defaultedLiterals: DefaultedLiteral[] = [];
 	const objectsOf = (subject: string, predicate: string) =>
 		quads.filter((q) => q.subject.value === subject && q.predicate.value === predicate).map((q) => q.object);
 	for (const q of quads) {
@@ -114,7 +129,11 @@ export function collectionsFromQuads(quads: Quad[]): SkosCollection[] {
 		if (q.object.value !== SKOS.Collection && q.object.value !== SKOS.OrderedCollection) continue;
 		const iri = q.subject.value;
 		const ordered = q.object.value === SKOS.OrderedCollection;
-		const prefLabels = objectsOf(iri, SKOS.prefLabel).map((o) => ({ text: o.value, lang: 'language' in o ? (o.language as string) : '' }));
+		const prefLabels = objectsOf(iri, SKOS.prefLabel).map((o) => {
+			const tag = 'language' in o ? (o.language as string) : '';
+			if (!tag && defaultLang) defaultedLiterals.push({ iri, property: 'prefLabel', lang: defaultLang });
+			return { text: o.value, lang: tag || defaultLang };
+		});
 		const members: string[] = [];
 		if (ordered) {
 			let node = objectsOf(iri, SKOS.memberList)[0]?.value;
@@ -130,5 +149,5 @@ export function collectionsFromQuads(quads: Quad[]): SkosCollection[] {
 		}
 		out.set(iri, { iri, prefLabels, ordered, members });
 	}
-	return [...out.values()];
+	return { collections: [...out.values()], defaultedLiterals };
 }

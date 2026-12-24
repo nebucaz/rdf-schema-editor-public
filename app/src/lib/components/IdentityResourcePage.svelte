@@ -14,14 +14,15 @@
 	} from '#lib/services/sparql-connector.js';
 	import {
 		buildPropertyRows,
+		classifyConstructKind,
 		deriveResourceHeader,
 		displayLabel,
 		labelOrPrettify,
+		resolveOwningClassIri,
 		splitOutgoingTriples
 	} from '#lib/utils/resource-page-format.js';
 	import { resolveClassColor, type ClassHierarchyIndex } from '#lib/utils/namespace-color.js';
 	import { contrastTextColor } from '#lib/utils/contrast.js';
-	import { SKOS } from '#lib/utils/iri.js';
 	import { appUrl } from '#lib/utils/urls.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import IdentityNeighborhoodGraph from '#lib/components/IdentityNeighborhoodGraph.svelte';
@@ -237,10 +238,23 @@
 	});
 
 	const header = $derived(page ? deriveResourceHeader(iri, page.outgoing) : null);
-	// A concept is edited on /vocabulary, never through MemberForm — it has no schema-derived
-	// attributes/relationFields for that form to assume (move-concept STORY-651).
-	const isConcept = $derived(header?.typeIris.includes(SKOS.Concept) ?? false);
+	// A concept/scheme/collection/class/property/shape is never edited through MemberForm — none of
+	// them has the schema-derived attributes/relationFields that form assumes (move-concept STORY-651,
+	// generalized to the rest of the construct kinds by class-instances STORY-692).
+	const constructKind = $derived(header ? classifyConstructKind(header) : 'individual');
 	const vocabularyEditUrl = $derived(appUrl(`/vocabulary?tab=concepts&concept=${encodeURIComponent(iri)}`));
+	const schemeVocabularyUrl = $derived(appUrl(`/vocabulary?tab=schemes&scheme=${encodeURIComponent(iri)}`));
+	const collectionVocabularyUrl = $derived(appUrl(`/vocabulary?tab=collections&collection=${encodeURIComponent(iri)}`));
+	/** A class's own canvas deep link (class-instances STORY-693/694); a property's/node shape's owning
+	 *  class, resolved from the already-fetched outgoing triples (`rdfs:domain`/`sh:targetClass`) —
+	 *  `undefined` when there's nothing to resolve (every other kind, or a property/shape missing it). */
+	const owningClassIri = $derived(
+		constructKind === 'class' ? iri : page ? resolveOwningClassIri(constructKind, page.outgoing) : undefined
+	);
+	const owningClassEditUrl = $derived(
+		owningClassIri ? appUrl(`/?class=${encodeURIComponent(owningClassIri)}`) : undefined
+	);
+	const owningClassLabel = $derived(owningClassIri ? labelOrPrettify(undefined, owningClassIri) : '');
 	const split = $derived(page ? splitOutgoingTriples(page.outgoing) : null);
 	const propertyRows = $derived(split ? buildPropertyRows(split.literalTriples) : []);
 
@@ -333,9 +347,7 @@
 					<button type="button" class="explore-btn" onclick={() => (isExploring = true)}>
 						Explore
 					</button>
-					{#if isConcept}
-						<a class="vocabulary-link" href={vocabularyEditUrl}>Edit in Vocabulary</a>
-					{:else}
+					{#if constructKind === 'individual'}
 						<button type="button" class="edit-btn" onclick={() => (editOpen = true)}>
 							Edit
 						</button>
@@ -349,6 +361,16 @@
 						>
 							Delete
 						</button>
+					{:else if constructKind === 'concept'}
+						<a class="vocabulary-link" href={vocabularyEditUrl}>Edit in Vocabulary</a>
+					{:else if constructKind === 'conceptScheme'}
+						<a class="vocabulary-link" href={schemeVocabularyUrl}>Edit in Vocabulary</a>
+					{:else if constructKind === 'collection'}
+						<a class="vocabulary-link" href={collectionVocabularyUrl}>Edit in Vocabulary</a>
+					{:else if constructKind === 'class' && owningClassEditUrl}
+						<a class="vocabulary-link" href={owningClassEditUrl}>Edit</a>
+					{:else if (constructKind === 'property' || constructKind === 'shape') && owningClassEditUrl}
+						<a class="vocabulary-link" href={owningClassEditUrl}>Edit on {owningClassLabel}</a>
 					{/if}
 				</div>
 			</div>
@@ -356,14 +378,17 @@
 				<p class="types">
 					{#each header.typeIris as typeIri (typeIri)}
 						{@const color = typeBadgeColor(typeIri)}
-						<span
+						<button
+							type="button"
 							class="type-badge"
 							style={color
 								? `background: ${color}; border-color: ${color}; color: ${contrastTextColor(color)};`
 								: undefined}
+							onclick={() =>
+								onNavigate({ iri: typeIri, label: labelOrPrettify(classByIri.get(typeIri)?.label, typeIri) })}
 						>
 							{typeBadgeLabel(typeIri)}
-						</span>
+						</button>
 					{/each}
 				</p>
 			{/if}
@@ -819,6 +844,12 @@
 		border: 1px solid var(--color-border);
 		color: var(--color-text-muted);
 		font-size: 0.78rem;
+		font-family: inherit;
+		cursor: pointer;
+	}
+
+	.type-badge:hover {
+		border-color: var(--color-accent);
 	}
 
 	.detail-header code {

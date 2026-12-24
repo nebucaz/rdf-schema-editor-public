@@ -80,6 +80,9 @@
 		schemeToOpen = iri;
 		selectTab('schemes');
 	}
+	/** The collection to show selected when the Collections tab opens from a link to one
+	 *  (class-instances STORY-692's `?tab=collections&collection=<iri>`, same mechanism as `schemeToOpen`). */
+	let collectionToOpen = $state<string | null>(null);
 
 	function selectNeighbour(iri: string) {
 		selectedIri = iri;
@@ -202,6 +205,12 @@
 					initialTranslateTo = translateTo;
 				}
 			}
+			// A link from the Identities resource page (class-instances STORY-692):
+			// `/vocabulary?tab=schemes&scheme=<iri>` / `?tab=collections&collection=<iri>`.
+			const wantedScheme = page.url.searchParams.get('scheme');
+			if (tab === 'schemes' && wantedScheme && !schemeToOpen) schemeToOpen = wantedScheme;
+			const wantedCollection = page.url.searchParams.get('collection');
+			if (tab === 'collections' && wantedCollection && !collectionToOpen) collectionToOpen = wantedCollection;
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load the vocabulary';
 		}
@@ -824,6 +833,7 @@
 			{concepts}
 			namespaces={namespaceStore.namespaces.filter((n) => !n.vocabulary)}
 			{listState}
+			initialSelectedIri={collectionToOpen}
 			onStateChange={setListState}
 			onCreate={createCollection}
 			onSaveLabels={saveCollectionLabels}

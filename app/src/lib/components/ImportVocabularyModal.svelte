@@ -83,8 +83,8 @@
 	let headers = $state<string[]>([]);
 	let unknownColumns = $state<string[]>([]);
 	let columnMap = $state<Record<string, string>>({});
-	/** Dialog-level "Import language" default (STORY-624): fills in `@lang` on every column that does not
-	 *  already carry one of its own; CSV only, Turtle carries its own language tags. */
+	/** Dialog-level "Import language" default (STORY-624; Turtle too per STORY-684): fills in `@lang` on every
+	 *  column/literal that does not already carry one of its own. */
 	let importLanguage = $state('');
 	let error = $state<string | null>(null);
 	let plan = $state<ImportPlan | null>(null);
@@ -174,7 +174,7 @@
 
 	/** An invalid dialog-level or per-column language tag, in the user's words, or null. */
 	function languageTagProblem(): string | null {
-		if (format !== 'csv' && format !== 'hierarchy') return null;
+		if (format !== 'csv' && format !== 'hierarchy' && format !== 'turtle') return null;
 		if (importLanguage.trim() && !isValidLangTag(importLanguage.trim())) return `Invalid language tag "${importLanguage.trim()}"`;
 		for (const header of unknownColumns) {
 			const mapped = columnMap[header] ?? '';
@@ -213,7 +213,7 @@
 				const read =
 					format === 'csv'
 						? parseSkosCsv(text, { coreBaseIri: targetNamespace, existing: targetExisting.concepts, columnMap: applyDefaultLanguage(headers, columnMap, importLanguage) })
-						: parseSkosTurtle(text);
+						: parseSkosTurtle(text, {}, { language: importLanguage.trim() || undefined });
 				parsed = retargetImport(read, options);
 			}
 			plan = buildImportPlan(parsed, targetExisting);
@@ -331,7 +331,7 @@
 					{/each}
 				</fieldset>
 			{/if}
-			{#if (format === 'csv' || format === 'hierarchy') && loaded}
+			{#if (format === 'csv' || format === 'hierarchy' || format === 'turtle') && loaded}
 				<label>
 					Import language
 					<input type="text" aria-label="Import language" list="lang-tags" placeholder="e.g. de (optional)" bind:value={importLanguage} />
@@ -434,6 +434,7 @@
 							<label class="inline">
 								<input type="checkbox" aria-label="Import {titleOf(e)}" checked={entryDecisions[e.iri] !== 'skip'} onchange={(ev) => (entryDecisions[e.iri] = ev.currentTarget.checked ? 'take' : 'skip')} />
 								{titleOf(e)} <span class="hint">{e.kind}</span>
+								{#if e.hasDefaultedLanguage}<span class="hint">(default language)</span>{/if}
 							</label>
 						</li>
 					{/each}
@@ -443,7 +444,7 @@
 							<strong>{titleOf(e)}</strong>
 							{#if e.reason}<span class="hint">{e.reason}</span>{/if}
 							<ul>
-								{#each e.changes as ch (ch.property + ch.after)}<li class="hint">{ch.property}: {ch.before || '(none)'} → {ch.after}</li>{/each}
+								{#each e.changes as ch (ch.property + ch.after)}<li class="hint">{ch.property}: {ch.before || '(none)'} → {ch.after}{#if ch.defaulted} (default language){/if}</li>{/each}
 							</ul>
 							<select aria-label="Decision for {titleOf(e)}" value={entryDecisions[e.iri] ?? 'keep'} onchange={(ev) => (entryDecisions[e.iri] = ev.currentTarget.value as EntryDecision)}>
 								<option value="keep">Keep existing</option>

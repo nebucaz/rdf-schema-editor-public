@@ -218,6 +218,165 @@ ex:B a skos:Concept ; skos:prefLabel "B"@en .`);
 	});
 });
 
+describe('parseSkosTurtle default import language (STORY-682)', () => {
+	const parse = (t: string, language?: string) => parseSkosTurtle(P + t, {}, language === undefined ? undefined : { language });
+
+	it('omitting options preserves today\'s exact behavior (untagged literal stays lang: "")', () => {
+		const p = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha" .');
+		expect(p.concepts[0].prefLabels).toEqual([{ text: 'Alpha', lang: '' }]);
+	});
+
+	it('passing an empty options object preserves today\'s exact behavior', () => {
+		const p = parse('ex:A a skos:Concept ; skos:prefLabel "Alpha" .');
+		expect(p.concepts[0].prefLabels).toEqual([{ text: 'Alpha', lang: '' }]);
+	});
+
+	it('tags an untagged prefLabel/altLabel/hiddenLabel/definition/scopeNote with the default language', () => {
+		const p = parse(`
+ex:A a skos:Concept ; skos:prefLabel "Alpha" ; skos:altLabel "Alf" ; skos:hiddenLabel "Alf2" ;
+  skos:definition "First." ; skos:scopeNote "Note." .`, 'de');
+		expect(p.concepts[0]).toMatchObject({
+			prefLabels: [{ text: 'Alpha', lang: 'de' }],
+			altLabels: [{ text: 'Alf', lang: 'de' }],
+			hiddenLabels: [{ text: 'Alf2', lang: 'de' }],
+			definitions: [{ text: 'First.', lang: 'de' }],
+			scopeNotes: [{ text: 'Note.', lang: 'de' }]
+		});
+	});
+
+	it('leaves a concept literal that already carries an explicit @lang untouched', () => {
+		const p = parse('ex:A a skos:Concept ; skos:prefLabel "Alpha"@en .', 'de');
+		expect(p.concepts[0].prefLabels).toEqual([{ text: 'Alpha', lang: 'en' }]);
+	});
+
+	it('tags an untagged scheme name (rdfs:label/skos:prefLabel) and description (rdfs:comment) the same way', () => {
+		const p = parse('ex:S a skos:ConceptScheme ; rdfs:label "Glossary" ; rdfs:comment "A glossary." .', 'de');
+		expect(p.schemes[0].name).toEqual([{ text: 'Glossary', lang: 'de' }]);
+		expect(p.schemes[0].description).toEqual([{ text: 'A glossary.', lang: 'de' }]);
+	});
+
+	it('leaves an already-tagged scheme name/description untouched', () => {
+		const p = parse('ex:S a skos:ConceptScheme ; rdfs:label "Glossary"@en ; rdfs:comment "A glossary."@en .', 'de');
+		expect(p.schemes[0].name).toEqual([{ text: 'Glossary', lang: 'en' }]);
+		expect(p.schemes[0].description).toEqual([{ text: 'A glossary.', lang: 'en' }]);
+	});
+
+	it('never applies the default to notation, example, editorialNote or the Dublin Core fields', () => {
+		const p = parse(`
+ex:A a skos:Concept ; skos:prefLabel "Alpha"@en ; skos:notation "A1" ; skos:example "e.g." ; skos:editorialNote "note" .
+ex:S a skos:ConceptScheme ; rdfs:label "Glossary"@en ; dct:title "T" ; dct:creator "C" ; dct:publisher "P" ; dct:rights "R" .`, 'de');
+		expect(p.concepts[0]).toMatchObject({ notation: ['A1'], example: ['e.g.'], editorialNote: ['note'] });
+		expect(p.schemes[0]).toMatchObject({ title: 'T', creator: 'C', publisher: 'P', rights: 'R' });
+	});
+
+	it('does not add a same-subject/same-predicate collision guard: a defaulted duplicate surfaces via validateConceptDraft, unchanged', () => {
+		// Untagged + an explicit @de prefLabel defaulting to 'de' collide; parseSkosTurtle itself applies no guard --
+		// both literals are carried through as-is (pushUnique keeps distinct LangText values) for validateConceptDraft to reject later.
+		const p = parse('ex:A a skos:Concept ; skos:prefLabel "Alpha" , "Alpha-DE"@de .', 'de');
+		expect(p.concepts[0].prefLabels).toEqual(expect.arrayContaining([{ text: 'Alpha', lang: 'de' }, { text: 'Alpha-DE', lang: 'de' }]));
+	});
+});
+
+describe('parseSkosTurtle defaulted-literal provenance (STORY-685)', () => {
+	it('records every untagged literal the default tagged, naming the base property (no @lang suffix)', () => {
+		const p = parseSkosTurtle(P + `
+ex:S a skos:ConceptScheme ; rdfs:label "Glossary" ; rdfs:comment "A glossary." .
+ex:A a skos:Concept ; skos:prefLabel "Alpha" ; skos:definition "First." .`, {}, { language: 'de' });
+		expect(p.defaultedLiterals).toEqual(expect.arrayContaining([
+			{ iri: c('S'), property: 'name', lang: 'de' },
+			{ iri: c('S'), property: 'description', lang: 'de' },
+			{ iri: c('A'), property: 'prefLabel', lang: 'de' },
+			{ iri: c('A'), property: 'definition', lang: 'de' }
+		]));
+		expect(p.defaultedLiterals).toHaveLength(4);
+	});
+
+	it('never records an already-tagged literal as defaulted', () => {
+		const p = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha"@en .', {}, { language: 'de' });
+		expect(p.defaultedLiterals).toEqual([]);
+	});
+
+	it('records nothing when no default language is given (today\'s exact behavior, no markers anywhere)', () => {
+		const p = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha" .');
+		expect(p.defaultedLiterals).toEqual([]);
+	});
+
+	it('merges the collection extraction site\'s defaulted-literal record into its own', () => {
+		const p = parseSkosTurtle(P + 'ex:Col a skos:Collection ; skos:prefLabel "Col" .', {}, { language: 'de' });
+		expect(p.defaultedLiterals).toEqual([{ iri: c('Col'), property: 'prefLabel', lang: 'de' }]);
+	});
+});
+
+describe('buildImportPlan flags defaulted literals (STORY-685)', () => {
+	it('marks a new concept/scheme/collection entry\'s hasDefaultedLanguage when any of its literals was defaulted', () => {
+		const parsed = parseSkosTurtle(`${P}
+ex:S a skos:ConceptScheme ; rdfs:label "Glossary" .
+ex:A a skos:Concept ; skos:prefLabel "Alpha" ; skos:inScheme ex:S .
+ex:Col a skos:Collection ; skos:prefLabel "Col" .`, {}, { language: 'de' });
+		const result = buildImportPlan(parsed, empty);
+		expect(entry(result, c('S')).hasDefaultedLanguage).toBe(true);
+		expect(entry(result, c('A')).hasDefaultedLanguage).toBe(true);
+		expect(entry(result, c('Col')).hasDefaultedLanguage).toBe(true);
+	});
+
+	it('leaves hasDefaultedLanguage unset on a new entry when no literal was defaulted', () => {
+		const parsed = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha"@en .', {}, { language: 'de' });
+		const result = buildImportPlan(parsed, empty);
+		expect(entry(result, c('A')).hasDefaultedLanguage).toBeFalsy();
+	});
+
+	it('marks a changed concept\'s per-language PropertyChange as defaulted, naming the same language line, and leaves the other language untouched', () => {
+		const existing = fixtureVocabulary();
+		const parsed = parseSkosTurtle(`${P}
+ex:Employee a skos:Concept ; skos:prefLabel "Employee"@en ;
+  skos:definition "Ein Arbeiter." , "A new text."@en .`, {}, { language: 'de' });
+		const result = buildImportPlan(parsed, existing);
+		const e = entry(result, c('Employee'));
+		const de = e.changes.find((x) => x.property === 'definition@de');
+		const en = e.changes.find((x) => x.property === 'definition@en');
+		expect(de?.defaulted).toBe(true);
+		expect(en?.defaulted).toBeFalsy();
+	});
+
+	it('marks a changed scheme\'s per-language PropertyChange as defaulted the same way', () => {
+		const existing = fixtureVocabulary();
+		const parsed = parseSkosTurtle(`${P}<${SCHEME}> a skos:ConceptScheme ; skos:prefLabel "Belegschaft" .`, {}, { language: 'de' });
+		const result = buildImportPlan(parsed, existing);
+		const s = entry(result, SCHEME);
+		expect(s.changes).toEqual([{ property: 'name@de', before: '', after: 'Belegschaft', defaulted: true }]);
+	});
+
+	it('shows no defaulted markers anywhere when no default language was given, identical to today\'s rendering', () => {
+		const existing = fixtureVocabulary();
+		const parsed = parseSkosTurtle(P + `
+ex:Employee a skos:Concept ; skos:prefLabel "Employee"@en ; skos:definition "A worker." .
+ex:New a skos:Concept ; skos:prefLabel "New"@en .`, {}, {});
+		const result = buildImportPlan(parsed, existing);
+		expect(result.entries.every((e) => !e.hasDefaultedLanguage)).toBe(true);
+		expect(result.entries.flatMap((e) => e.changes).every((ch) => !ch.defaulted)).toBe(true);
+	});
+
+	it('writes an ordinary tagged literal with no hidden metadata; the marker is preview-only', () => {
+		const parsed = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha" .', {}, { language: 'de' });
+		const result = buildImportPlan(parsed, empty);
+		const a = entry(result, c('A'));
+		expect(a.kind === 'concept' && a.imported.prefLabels).toEqual([{ text: 'Alpha', lang: 'de' }]);
+		expect(a.kind === 'concept' && Object.keys(a.imported.prefLabels[0])).toEqual(['text', 'lang']);
+	});
+});
+
+describe('parseSkosTurtle threads its default language into collections (STORY-683)', () => {
+	it('tags an untagged collection prefLabel with the same options.language parseSkosTurtle was given', () => {
+		const p = parseSkosTurtle(P + 'ex:Col a skos:Collection ; skos:prefLabel "Col" .', {}, { language: 'de' });
+		expect(p.collections[0].prefLabels).toEqual([{ text: 'Col', lang: 'de' }]);
+	});
+
+	it('leaves a collection prefLabel untagged when no default language is given, as today', () => {
+		const p = parseSkosTurtle(P + 'ex:Col a skos:Collection ; skos:prefLabel "Col" .');
+		expect(p.collections[0].prefLabels).toEqual([{ text: 'Col', lang: '' }]);
+	});
+});
+
 describe('ParsedImport.similar merges into the plan (STORY-626)', () => {
 	it('carries a reader-supplied similar match (e.g. an in-file near-duplicate) alongside new-vs-existing matches', () => {
 		const parsed = parseSkosTurtle(P + 'ex:A a skos:Concept ; skos:prefLabel "Alpha"@en .');

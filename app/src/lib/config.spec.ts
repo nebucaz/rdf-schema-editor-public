@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	namespaceGraphs,
 	namespaceOfConceptIri,
+	namespaceOfConstructGraph,
 	namespaceOfVocabGraph,
 	DEFAULT_NAMESPACE_BASE_IRI,
 	SCHEMA_NAMESPACE,
@@ -68,6 +69,28 @@ describe('namespaceOfVocabGraph (move-concept STORY-650)', () => {
 	it('returns null for a graph IRI that is not a /vocab graph', () => {
 		expect(namespaceOfVocabGraph('http://example.org/core/schema')).toBeNull();
 		expect(namespaceOfVocabGraph('http://example.org/core')).toBeNull();
+	});
+});
+
+describe('namespaceOfConstructGraph (class-instances STORY-689/690)', () => {
+	it('strips a /schema suffix back to the owning namespace base IRI', () => {
+		expect(namespaceOfConstructGraph('http://example.org/core/schema')).toBe('http://example.org/core');
+	});
+
+	it('strips a /shapes suffix back to the owning namespace base IRI', () => {
+		expect(namespaceOfConstructGraph('http://example.org/core/shapes')).toBe('http://example.org/core');
+	});
+
+	it('is the exact inverse of namespaceGraphs(base).schema/.shapes', () => {
+		const base = 'https://example.org/gov';
+		const graphs = namespaceGraphs(base);
+		expect(namespaceOfConstructGraph(graphs.schema)).toBe(base);
+		expect(namespaceOfConstructGraph(graphs.shapes)).toBe(base);
+	});
+
+	it('returns null for a graph IRI that is neither a /schema nor a /shapes graph', () => {
+		expect(namespaceOfConstructGraph('http://example.org/core/vocab')).toBeNull();
+		expect(namespaceOfConstructGraph('http://example.org/core')).toBeNull();
 	});
 });
 

@@ -4,8 +4,15 @@ import {
 	createSearchSequence,
 	parseIdentitySearchParams,
 	PushedSearches,
-	CONCEPT_FACET
+	CONCEPT_FACET,
+	CLASS_FACET,
+	PROPERTY_FACET,
+	NODE_SHAPE_FACET,
+	CONCEPT_SCHEME_FACET,
+	COLLECTION_FACET
 } from './identity-search-url';
+import { OWL, SH } from '#lib/services/turtle.js';
+import { SKOS } from '#lib/utils/iri.js';
 
 describe('parseIdentitySearchParams', () => {
 	it('defaults every field to empty/null on a bare/empty search string', () => {
@@ -43,6 +50,31 @@ describe('parseIdentitySearchParams', () => {
 		const url = buildIdentitySearchUrl({ classIri: CONCEPT_FACET });
 		const search = url.slice(url.indexOf('?'));
 		expect(parseIdentitySearchParams(search).classIri).toBe(CONCEPT_FACET);
+	});
+});
+
+describe('schema/vocabulary construct facet sentinels (class-instances STORY-691)', () => {
+	it('CLASS_FACET/NODE_SHAPE_FACET/CONCEPT_SCHEME_FACET/COLLECTION_FACET are the real rdf:type IRIs, like CONCEPT_FACET', () => {
+		expect(CLASS_FACET).toBe(OWL.Class);
+		expect(NODE_SHAPE_FACET).toBe(SH.NodeShape);
+		expect(CONCEPT_SCHEME_FACET).toBe(SKOS.ConceptScheme);
+		expect(COLLECTION_FACET).toBe(SKOS.Collection);
+	});
+
+	it('PROPERTY_FACET is one combined sentinel, distinct from every other facet value', () => {
+		expect(PROPERTY_FACET).not.toBe(CLASS_FACET);
+		expect(PROPERTY_FACET).not.toBe(NODE_SHAPE_FACET);
+		expect(PROPERTY_FACET).not.toBe(CONCEPT_SCHEME_FACET);
+		expect(PROPERTY_FACET).not.toBe(COLLECTION_FACET);
+		expect(PROPERTY_FACET).not.toBe(CONCEPT_FACET);
+	});
+
+	it('round-trips every new facet sentinel through the URL the same way CONCEPT_FACET does', () => {
+		for (const facet of [CLASS_FACET, PROPERTY_FACET, NODE_SHAPE_FACET, CONCEPT_SCHEME_FACET, COLLECTION_FACET]) {
+			const url = buildIdentitySearchUrl({ classIri: facet });
+			const search = url.slice(url.indexOf('?'));
+			expect(parseIdentitySearchParams(search).classIri).toBe(facet);
+		}
 	});
 });
 

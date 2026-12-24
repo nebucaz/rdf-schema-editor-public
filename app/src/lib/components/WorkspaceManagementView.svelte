@@ -7,18 +7,21 @@
 	import { workbenchActions } from '#lib/stores/workbench-actions.svelte.js';
 	import { extractLocalName, kebabCase } from '#lib/utils/iri.js';
 	import { downloadFile } from '#lib/utils/download.js';
+	import { COMMON_LANG_TAGS } from '#lib/services/skos-concept.js';
 
 	let loadError = $state<string | null>(null);
 
 	let showAddForm = $state(false);
 	let newName = $state('');
 	let newDefaultNamespace = $state('');
+	let newPreferredLanguage = $state('');
 	let createError = $state<string | null>(null);
 	let createBusy = $state(false);
 
 	let editTarget = $state<FetchedWorkspace | null>(null);
 	let editName = $state('');
 	let editDefaultNamespace = $state('');
+	let editPreferredLanguage = $state('');
 	let editError = $state<string | null>(null);
 	let editBusy = $state(false);
 
@@ -48,6 +51,7 @@
 		showAddForm = true;
 		newName = '';
 		newDefaultNamespace = '';
+		newPreferredLanguage = '';
 		createError = null;
 	}
 
@@ -60,7 +64,11 @@
 		createError = null;
 		createBusy = true;
 		try {
-			const iri = await sparqlConnector.insertWorkspace(newName.trim(), newDefaultNamespace || undefined);
+			const iri = await sparqlConnector.insertWorkspace(
+				newName.trim(),
+				newDefaultNamespace || undefined,
+				newPreferredLanguage || undefined
+			);
 			await workspaceStore.refresh();
 			// Switch straight to the just-created Workspace — otherwise it only sits in the list as an
 			// option the user has to notice and pick themselves, which is what read as "can't be
@@ -78,6 +86,7 @@
 		editTarget = ws;
 		editName = labelOf(ws);
 		editDefaultNamespace = ws.defaultNamespaceBaseIri ?? '';
+		editPreferredLanguage = ws.preferredLanguage ?? '';
 		editError = null;
 	}
 
@@ -94,6 +103,7 @@
 			const target = editTarget;
 			await sparqlConnector.renameWorkspace(target.iri, editName.trim());
 			await sparqlConnector.updateWorkspaceDefaultNamespace(target.iri, editDefaultNamespace || null);
+			await sparqlConnector.updateWorkspacePreferredLanguage(target.iri, editPreferredLanguage || null);
 			await workspaceStore.refresh();
 			editTarget = null;
 		} catch (err) {
@@ -165,6 +175,10 @@
 	}
 </script>
 
+<datalist id="workspace-lang-datalist">
+	{#each COMMON_LANG_TAGS as code (code)}<option value={code}></option>{/each}
+</datalist>
+
 {#if showAddForm}
 	<form onsubmit={handleCreateSubmit}>
 		<label>
@@ -182,6 +196,10 @@
 				</select>
 			</label>
 		{/if}
+		<label>
+			Preferred language
+			<input type="text" list="workspace-lang-datalist" bind:value={newPreferredLanguage} size="8" />
+		</label>
 		{#if createError}
 			<p class="error">{createError}</p>
 		{/if}
@@ -209,6 +227,10 @@
 				</select>
 			</label>
 		{/if}
+		<label>
+			Preferred language
+			<input type="text" list="workspace-lang-datalist" bind:value={editPreferredLanguage} size="8" />
+		</label>
 		{#if editError}
 			<p class="error">{editError}</p>
 		{/if}

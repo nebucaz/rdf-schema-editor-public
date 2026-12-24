@@ -265,6 +265,13 @@ export const WORKSPACE_MEMBERSHIP_Y_PREDICATE_IRI = `${SCHEMA_NAMESPACE}y`;
 export const WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI = `${SCHEMA_NAMESPACE}defaultNamespace`;
 
 /**
+ * A Workspace's optional preferred language (vocabulary-integration STORY-698): the one shared
+ * language the canvas resolves a linked class's displayed name/definition against, mirroring
+ * `ConceptScheme`'s `PRIMARY_LANGUAGE_PREDICATE_IRI` pattern exactly.
+ */
+export const WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI = `${SCHEMA_NAMESPACE}workspacePreferredLanguage`;
+
+/**
  * Boolean marker set once STORY-075's Default-Workspace migration backfill finishes, letting every
  * later app load skip straight to an `ASK` instead of re-enumerating every element (see STORY-075's
  * concurrency notes, `spec/views/plan.md`'s risk assessment).

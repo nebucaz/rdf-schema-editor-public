@@ -9,7 +9,9 @@ const col = (iri: string, label: string, ordered: boolean, members: string[] = [
 });
 const collections = [col('urn:regions', 'Regions', false, ['urn:a', 'urn:b']), col('urn:steps', 'Steps', true, ['urn:a']), col('http://x/vocab#Unlabelled', '', false)];
 
-function setup(over: { state?: Partial<ListUrlState>; collections?: SkosCollection[] } = {}) {
+function setup(
+	over: { state?: Partial<ListUrlState>; collections?: SkosCollection[]; initialSelectedIri?: string | null } = {}
+) {
 	const props = {
 		collections: over.collections ?? collections,
 		concepts: [],
@@ -22,7 +24,8 @@ function setup(over: { state?: Partial<ListUrlState>; collections?: SkosCollecti
 		onRemoveMember: vi.fn(async () => {}),
 		onReorder: vi.fn(async () => {}),
 		onDelete: vi.fn(async () => ({ deleted: true, members: [] })),
-		onCreateEnumeration: vi.fn(async () => 'ok')
+		onCreateEnumeration: vi.fn(async () => 'ok'),
+		...(over.initialSelectedIri !== undefined ? { initialSelectedIri: over.initialSelectedIri } : {})
 	};
 	render(VocabularyCollectionsTab, { props });
 	return props;
@@ -82,5 +85,11 @@ describe('VocabularyCollectionsTab (STORY-450)', () => {
 	it('shows No results for no collections', () => {
 		setup({ collections: [] });
 		expect(screen.getByText('No results')).toBeInTheDocument();
+	});
+
+	it('opens initialSelectedIri\'s panel on mount (class-instances STORY-692 deep link)', () => {
+		setup({ initialSelectedIri: 'urn:steps' });
+		expect(screen.getByLabelText('Label of Steps')).toBeInTheDocument();
+		expect(screen.queryByLabelText('Label of Regions')).toBeNull();
 	});
 });

@@ -6,9 +6,9 @@
  * repo's colocated `*.spec.ts` convention without needing a component-testing project (see
  * `CLAUDE.md`'s "known gap" note).
  */
-import { RDF, RDFS } from '#lib/services/turtle.js';
+import { OWL, RDF, RDFS, SH } from '#lib/services/turtle.js';
 import type { ResourcePageTriple } from '#lib/services/sparql-connector.js';
-import { extractLocalName } from './iri';
+import { extractLocalName, SKOS } from './iri';
 
 /** Core word-splitting transform behind `prettifyLocalName`/`displayLabel` — camelCase and
  *  `_`/`-` separators become spaces, only the very first character is capitalized (matching
@@ -78,6 +78,49 @@ export function deriveResourceHeader(iri: string, outgoing: ResourcePageTriple[]
 		.filter((t) => t.predicateIri === RDF.type && t.objectType === 'uri')
 		.map((t) => t.object);
 	return { label: labelOrPrettify(labelTriple?.object, iri), typeIris };
+}
+
+/** The six non-individual resource kinds the Identities resource page must not offer `MemberForm`-
+ *  shaped Edit/Delete for (class-instances STORY-692), plus the fallback `'individual'`. */
+export type ConstructKind =
+	| 'individual'
+	| 'class'
+	| 'property'
+	| 'shape'
+	| 'conceptScheme'
+	| 'collection'
+	| 'concept';
+
+/** Classifies a resource's header by its already-fetched `rdf:type`s — no new network request, and a
+ *  generalization of the `isConcept` check `move-concept` (STORY-651) shipped first. Checked in a fixed
+ *  order (concept first) rather than per Decision #1's full sweep, since a resource is expected to carry
+ *  exactly one of these marker types in practice; the order only matters for a malformed resource that
+ *  somehow carries more than one. */
+export function classifyConstructKind(header: Pick<ResourceHeaderInfo, 'typeIris'>): ConstructKind {
+	const types = header.typeIris;
+	if (types.includes(SKOS.Concept)) return 'concept';
+	if (types.includes(SKOS.ConceptScheme)) return 'conceptScheme';
+	if (types.includes(SKOS.Collection) || types.includes(SKOS.OrderedCollection)) return 'collection';
+	if (types.includes(OWL.Class)) return 'class';
+	if (types.includes(OWL.ObjectProperty) || types.includes(OWL.DatatypeProperty)) return 'property';
+	if (types.includes(SH.NodeShape)) return 'shape';
+	return 'individual';
+}
+
+/** A property's/node shape's owning class, resolved from already-fetched outgoing triples — no new
+ *  query (class-instances STORY-694). A property's owning class is its `rdfs:domain`; a node shape's
+ *  is its `sh:targetClass` (shapes are generated from a class's attributes and never hand-edited
+ *  directly, per research, so its target class is the real edit destination). `undefined` for every
+ *  other construct kind, and defensively for a property/shape that's somehow missing the triple
+ *  (shouldn't normally happen per this app's declaration shape). */
+export function resolveOwningClassIri(kind: ConstructKind, outgoing: ResourcePageTriple[]): string | undefined {
+	if (kind === 'property') {
+		return outgoing.find((t) => t.predicateIri === RDFS.domain && t.objectType === 'uri')?.object;
+	}
+	if (kind === 'shape') {
+		return outgoing.find((t) => t.predicateIri === SH.targetClass && t.objectType === 'uri')?.object;
+	}
+	return undefined;
 }
 
 export interface SplitOutgoingTriples {

@@ -83,12 +83,57 @@ describe('Turtle round trip of collections (STORY-409)', () => {
 			w.end((e, r) => (e ? reject(e) : resolve(r)));
 		});
 		expect(turtle).toContain('memberList');
-		const parsed = collectionsFromQuads(new Parser().parse(turtle));
+		const { collections: parsed } = collectionsFromQuads(new Parser().parse(turtle));
 		const byIri = new Map(parsed.map((c) => [c.iri, c]));
 		expect(byIri.get(ordered.iri)).toEqual(ordered);
 		const p = byIri.get(plain.iri)!;
 		expect(p.ordered).toBe(false);
 		expect([...p.members].sort()).toEqual([...plain.members].sort());
+	});
+});
+
+describe('collectionsFromQuads default import language (STORY-683)', () => {
+	const SKOS_P = '@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n';
+
+	it('omitting options preserves today\'s exact behavior (untagged prefLabel stays lang: "")', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col" .`);
+		expect(collectionsFromQuads(quads).collections[0].prefLabels).toEqual([{ text: 'Col', lang: '' }]);
+	});
+
+	it('tags an untagged prefLabel with the default language when options.language is given', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col" .`);
+		expect(collectionsFromQuads(quads, { language: 'de' }).collections[0].prefLabels).toEqual([{ text: 'Col', lang: 'de' }]);
+	});
+
+	it('leaves an already-tagged prefLabel untouched', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col"@en .`);
+		expect(collectionsFromQuads(quads, { language: 'de' }).collections[0].prefLabels).toEqual([{ text: 'Col', lang: 'en' }]);
+	});
+
+	it('fires the existing "Only one preferred label per language" rejection when defaulting creates a collision', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col" , "Col-DE"@de .`);
+		const [collection] = collectionsFromQuads(quads, { language: 'de' }).collections;
+		expect(validateCollectionDraft(collection)).toContain('Only one preferred label per language (de)');
+	});
+});
+
+describe('collectionsFromQuads defaulted-literal provenance (STORY-685)', () => {
+	const SKOS_P = '@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n';
+
+	it('records an untagged prefLabel tagged by the default as a defaulted literal', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col" .`);
+		const { defaultedLiterals } = collectionsFromQuads(quads, { language: 'de' });
+		expect(defaultedLiterals).toEqual([{ iri: 'urn:coll:A', property: 'prefLabel', lang: 'de' }]);
+	});
+
+	it('never records an already-tagged prefLabel as defaulted', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col"@en .`);
+		expect(collectionsFromQuads(quads, { language: 'de' }).defaultedLiterals).toEqual([]);
+	});
+
+	it('records nothing when no default language is given', () => {
+		const quads = new Parser().parse(`${SKOS_P}<urn:coll:A> a skos:Collection ; skos:prefLabel "Col" .`);
+		expect(collectionsFromQuads(quads).defaultedLiterals).toEqual([]);
 	});
 });
 

@@ -143,6 +143,7 @@ import {
 	WORKSPACE_MEMBERSHIP_X_PREDICATE_IRI,
 	WORKSPACE_MEMBERSHIP_Y_PREDICATE_IRI,
 	WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI,
+	WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI,
 	WORKSPACE_BACKFILL_COMPLETE_PREDICATE_IRI,
 	workspaceIri,
 	workspaceMembershipIri,
@@ -217,6 +218,7 @@ import {
 	DEFAULT_NAMESPACE_BASE_IRI,
 	namespaceGraphs,
 	namespaceOfVocabGraph,
+	namespaceOfConstructGraph,
 	SCHEMA_GRAPH,
 	type NamespaceGraphs
 } from '#lib/config.js';
@@ -603,6 +605,12 @@ export interface IndividualSearchParams {
 	/** Unclassified mode only: continue after this row (keyset paging, no `OFFSET`), so a deep page
 	 *  costs the same as the first. Takes precedence over `offset`. */
 	after?: { label: string; iri: string };
+	/** class-instances STORY-689: when `true`, also search `owl:Class` individuals directly declared
+	 *  `a owl:Class` (no `?type a owl:Class` cross-graph join, matching `conceptBlock`'s shape) — the
+	 *  app's own reserved default-namespace classes are excluded. Off by default so `/identities`
+	 *  keeps today's individuals-only behaviour; when `false`/omitted, the extra UNION arm is never
+	 *  concatenated into the query at all. */
+	includeSchemaConstructs?: boolean;
 }
 
 /** `CONTAINS(LCASE(STR(<variable>)), LCASE("term"))` for every term, OR-ed (in parentheses when more than one). Terms are escaped by `escape`. */
@@ -1023,6 +1031,9 @@ export interface FetchedWorkspace {
 	/** Optional UI convenience: pre-fills the namespace for new items created while this Workspace
 	 *  is active. `null` when unset. */
 	defaultNamespaceBaseIri: string | null;
+	/** The shared language (vocabulary-integration STORY-698) the canvas resolves a linked class's
+	 *  displayed name/definition against. `null` when unset. */
+	preferredLanguage: string | null;
 }
 
 /** A registered SavedQuery (STORY-087): `{iri, label, sparqlText, description}`, read from the
@@ -1085,6 +1096,15 @@ const NON_INDIVIDUAL_TYPES = [
 ]
 	.map((iri) => `<${iri}>`)
 	.join(', ');
+
+/** class-instances STORY-695: `fetchIdentityNeighborhood`'s seed/edge-endpoint type join must also
+ *  accept one of the five schema/vocabulary construct kinds (`searchIndividuals`'s own
+ *  `schemaConstructBlocks` sweep) or `skos:Concept` — neither is ever itself declared `a owl:Class`
+ *  the way a real individual's class is, so without this a construct or concept seed's own `?type`
+ *  fails the existing `GRAPH ?classGraph { ?type a owl:Class }` join and the neighborhood comes back
+ *  empty. Interpolated into `?type IN (...)`, OR'd with that join rather than replacing it, so a real
+ *  individual's class keeps resolving the same way it always has. */
+const SCHEMA_CONSTRUCT_META_TYPES = `owl:Class, owl:ObjectProperty, owl:DatatypeProperty, sh:NodeShape, <${SKOS.ConceptScheme}>, <${SKOS.Collection}>, <${SKOS.OrderedCollection}>, <${SKOS.Concept}>`;
 
 /** Disambiguates statement IRIs minted within the same millisecond. */
 let statementCounter = 0;
@@ -5768,16 +5788,18 @@ export class SparqlConnector {
 		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
 		const results = await this.selectQuery(`
 			${PREFIXES}
-			SELECT ?ws ?label ?defaultNs ${fromClause(graphs.schema)} WHERE {
+			SELECT ?ws ?label ?defaultNs ?lang ${fromClause(graphs.schema)} WHERE {
 				?ws a <${WORKSPACE_CLASS_IRI}> .
 				OPTIONAL { ?ws rdfs:label ?label }
 				OPTIONAL { ?ws <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> ?defaultNs }
+				OPTIONAL { ?ws <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?lang }
 			}
 		`);
 		return results.results.bindings.map((b) => ({
 			iri: b.ws.value,
 			label: b.label?.value ?? '',
-			defaultNamespaceBaseIri: b.defaultNs?.value ?? null
+			defaultNamespaceBaseIri: b.defaultNs?.value ?? null,
+			preferredLanguage: b.lang?.value ?? null
 		}));
 	}
 
@@ -5787,8 +5809,10 @@ export class SparqlConnector {
 	 * default namespace's `/schema` graph (Decision 4) regardless of `defaultNamespaceBaseIri`.
 	 * Returns the minted IRI.
 	 */
-	async insertWorkspace(name: string, defaultNamespaceBaseIri?: string): Promise<string> {
+	async insertWorkspace(name: string, defaultNamespaceBaseIri?: string, preferredLanguage?: string): Promise<string> {
 		if (!name.trim()) throw new Error('Workspace name must not be empty');
+		const trimmedLang = preferredLanguage?.trim().toLowerCase();
+		if (trimmedLang && !isValidLangTag(trimmedLang)) throw new Error(`Invalid language tag "${trimmedLang}"`);
 		await this.ensureWorkspaceClass();
 
 		const iri = workspaceIri(name);
@@ -5806,10 +5830,13 @@ export class SparqlConnector {
 		const defaultNsTriple = trimmedDefaultNs
 			? ` ; <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> <${trimmedDefaultNs}>`
 			: '';
+		const preferredLanguageTriple = trimmedLang
+			? ` ; <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> "${this.escapeString(trimmedLang)}"`
+			: '';
 
 		await this.executeUpdate(
 			`${PREFIXES} INSERT DATA { ${inGraph(
-				`<${iri}> a <${WORKSPACE_CLASS_IRI}> ; rdfs:label "${escapedLabel}"${defaultNsTriple} .`,
+				`<${iri}> a <${WORKSPACE_CLASS_IRI}> ; rdfs:label "${escapedLabel}"${defaultNsTriple}${preferredLanguageTriple} .`,
 				graphs.schema
 			)} }`
 		);
@@ -5890,6 +5917,32 @@ export class SparqlConnector {
 			DELETE { <${workspaceIriValue}> <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> ?old }
 			INSERT { <${workspaceIriValue}> <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> <${trimmed}> }
 			WHERE { OPTIONAL { <${workspaceIriValue}> <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> ?old } }
+		`);
+	}
+
+	/** Sets, replaces, or (passing `null`/empty) removes a Workspace's optional preferred language
+	 *  (vocabulary-integration STORY-698), mirroring `updateWorkspaceDefaultNamespace`'s set/replace/
+	 *  clear shape and `updateConceptSchemePrimaryLanguage`'s validation exactly. */
+	async updateWorkspacePreferredLanguage(workspaceIriValue: string, lang: string | null): Promise<void> {
+		this.assertSafeSparqlIri(workspaceIriValue, 'workspace IRI');
+		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI);
+		const trimmed = lang?.trim().toLowerCase() ?? '';
+
+		if (!isValidLangTag(trimmed)) throw new Error(`Invalid language tag "${trimmed}"`);
+
+		if (!trimmed) {
+			await this.executeUpdate(
+				`${PREFIXES} DELETE WHERE { ${inGraph(`<${workspaceIriValue}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?old`, graphs.schema)} }`
+			);
+			return;
+		}
+
+		await this.executeUpdate(`
+			${PREFIXES}
+			${withGraph(graphs.schema)}
+			DELETE { <${workspaceIriValue}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?old }
+			INSERT { <${workspaceIriValue}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> "${this.escapeString(trimmed)}" }
+			WHERE { OPTIONAL { <${workspaceIriValue}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?old } }
 		`);
 	}
 
@@ -9636,9 +9689,15 @@ export class SparqlConnector {
 			filters.push(`FILTER(?type = <${classIriFilter}>)`);
 		}
 		// A concept's graph is <namespaceBaseIri>/vocab, never the namespace's own base IRI (move-concept
-		// STORY-650) — accept either form so filtering by namespace still includes that namespace's concepts.
+		// STORY-650), and a class/property/node-shape row's graph is its /schema or /shapes graph
+		// (class-instances STORY-689/690, mirroring `namespaceOfConstructGraph` below) — accept every
+		// form so filtering by namespace still includes that namespace's concepts and schema/vocabulary
+		// constructs, not just its individuals.
 		if (namespaceBaseIri) {
-			filters.push(`FILTER(?ig = <${namespaceBaseIri}> || ?ig = <${this.vocabGraph(namespaceBaseIri)}>)`);
+			const constructGraphs = namespaceGraphs(namespaceBaseIri);
+			filters.push(
+				`FILTER(?ig = <${namespaceBaseIri}> || ?ig = <${this.vocabGraph(namespaceBaseIri)}> || ?ig = <${constructGraphs.schema}> || ?ig = <${constructGraphs.shapes}>)`
+			);
 		}
 		if (syncSource !== undefined) {
 			filters.push(`FILTER(BOUND(?syncSource) && STR(?syncSource) = "${this.escapeString(syncSource)}")`);
@@ -9712,12 +9771,91 @@ export class SparqlConnector {
 					${VOCAB_FILTER('?i')}
 				}`;
 
+		// class-instances STORY-689: an `owl:Class` individual is asserted `a owl:Class` directly, never
+		// via the `typedBlock`'s `?type a owl:Class` cross-graph join (a class is never itself declared `a
+		// owl:Class` somewhere else), so it needs its own branch — same unscoped-graph shape as `conceptBlock`.
+		// The app's own reserved bookkeeping classes (`Note`, `Workspace`, `AttributedRelationship`,
+		// `Namespace`, `SavedQuery`, `SharedQuery`, the annotation-label class, ...) all live in the default
+		// namespace's own `/schema` graph, so excluding that one graph excludes all of them at once, mirroring
+		// `identities/+page.svelte`'s `excludeReservedNamespaceClasses` (applied there to facet values, here to
+		// the row list itself).
+		const defaultSchemaGraph = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI).schema;
+		const defaultShapesGraph = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI).shapes;
+		const classBlock = `{
+					GRAPH ?ig {
+						?i a owl:Class .
+						${matchPattern}
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					BIND(owl:Class AS ?type)
+					FILTER(?ig != <${defaultSchemaGraph}>)
+					${VOCAB_FILTER('?i')}
+				}`;
+
+		// class-instances STORY-690: an object/datatype property is asserted its own real `rdf:type`
+		// (never a fixed `BIND`, unlike classBlock/conceptBlock) so a selected "Property" facet — which
+		// expands to both IRIs client-side — still narrows via the existing `?type IN (...)` filter with
+		// no extra branching here. Same reserved-namespace exclusion as classBlock.
+		const propertyBlock = `{
+					GRAPH ?ig {
+						?i a ?type .
+						FILTER(?type = owl:ObjectProperty || ?type = owl:DatatypeProperty)
+						${matchPattern}
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					FILTER(?ig != <${defaultSchemaGraph}>)
+					${VOCAB_FILTER('?i')}
+				}`;
+
+		// `sh:PropertyShape` is deliberately excluded — it's always a blank node in this app's model
+		// (no `rdf:type` match is even possible for one), unlike `sh:NodeShape`, which this app always
+		// mints with a real IRI.
+		const shapeBlock = `{
+					GRAPH ?ig {
+						?i a sh:NodeShape .
+						${matchPattern}
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					BIND(sh:NodeShape AS ?type)
+					FILTER(?ig != <${defaultShapesGraph}>)
+					${VOCAB_FILTER('?i')}
+				}`;
+
+		// Scheme/collection graphs are each namespace's own /vocab graph, same unscoped-graph reach as
+		// `conceptBlock` — no reserved/internal scheme or collection exists in this app, so no graph
+		// exclusion is needed here (unlike classBlock/propertyBlock/shapeBlock).
+		const schemeBlock = `{
+					GRAPH ?ig {
+						?i a <${SKOS.ConceptScheme}> .
+						${matchPattern}
+						OPTIONAL { ?i <${SKOS.prefLabel}> ?label }
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					BIND(<${SKOS.ConceptScheme}> AS ?type)
+					${VOCAB_FILTER('?i')}
+				}`;
+
+		const collectionBlock = `{
+					GRAPH ?ig {
+						?i a ?type .
+						FILTER(?type = <${SKOS.Collection}> || ?type = <${SKOS.OrderedCollection}>)
+						${matchPattern}
+						OPTIONAL { ?i <${SKOS.prefLabel}> ?label }
+						OPTIONAL { ?i rdfs:label ?label }
+					}
+					${VOCAB_FILTER('?i')}
+				}`;
+
+		const schemaConstructBlocks = params.includeSchemaConstructs
+			? [classBlock, propertyBlock, shapeBlock, schemeBlock, collectionBlock]
+			: [];
+
 		const results = await this.selectQuery(`
 			${PREFIXES}
 			SELECT ${outerVars} WHERE {
 				{
 					SELECT ${selectVars} WHERE {
-						${(includeTyped ? [typedBlock, conceptBlock] : [untypedBlock]).join(' UNION ')}
+						${(includeTyped ? [typedBlock, conceptBlock, ...schemaConstructBlocks] : [untypedBlock]).join(' UNION ')}
 						${filters.join('\n\t\t\t\t\t\t')}
 					}
 					GROUP BY ?i ?type
@@ -9737,9 +9875,11 @@ export class SparqlConnector {
 			iri: b.i.value,
 			classIri: b.type?.value ?? '',
 			label: b.label?.value ?? extractLocalName(b.i.value),
-			// A concept's ?ig is its owning namespace's /vocab graph (move-concept STORY-650) — report the
-			// owning namespace's base IRI instead, so namespace chips/facets treat it like every other row.
-			namespaceBaseIri: namespaceOfVocabGraph(b.ig.value) ?? b.ig.value,
+			// A concept's ?ig is its owning namespace's /vocab graph (move-concept STORY-650), and a
+			// class/property/node-shape's is its /schema or /shapes graph (class-instances STORY-689/690) —
+			// report the owning namespace's base IRI instead, so namespace chips/facets treat it like every
+			// other row.
+			namespaceBaseIri: namespaceOfVocabGraph(b.ig.value) ?? namespaceOfConstructGraph(b.ig.value) ?? b.ig.value,
 			syncSource: b.syncSource?.value ?? null,
 			syncStatus: b.syncStatus?.value ?? null,
 			...(matchAll && b.matchedProperty && b.matchedValue
@@ -10084,7 +10224,7 @@ export class SparqlConnector {
 						?i a ?type .
 						OPTIONAL { ?i rdfs:label ?label }
 					}
-					GRAPH ?classGraph { ?type a owl:Class }
+					FILTER(EXISTS { GRAPH ?classGraph { ?type a owl:Class } } || ?type IN (${SCHEMA_CONSTRUCT_META_TYPES}))
 					FILTER(?type NOT IN (${NON_INDIVIDUAL_TYPES}))
 				}
 			`),
@@ -10104,9 +10244,9 @@ export class SparqlConnector {
 					}
 					FILTER(${predicateExclusion})
 					GRAPH ?sourceTypeGraph { ?source a ?sourceType }
-					GRAPH ?sourceClassGraph { ?sourceType a owl:Class }
+					FILTER(EXISTS { GRAPH ?sourceClassGraph { ?sourceType a owl:Class } } || ?sourceType IN (${SCHEMA_CONSTRUCT_META_TYPES}))
 					GRAPH ?targetTypeGraph { ?target a ?targetType }
-					GRAPH ?targetClassGraph { ?targetType a owl:Class }
+					FILTER(EXISTS { GRAPH ?targetClassGraph { ?targetType a owl:Class } } || ?targetType IN (${SCHEMA_CONSTRUCT_META_TYPES}))
 					FILTER(?sourceType NOT IN (${NON_INDIVIDUAL_TYPES}))
 					FILTER(?targetType NOT IN (${NON_INDIVIDUAL_TYPES}))
 					${VOCAB_FILTER('?source')}

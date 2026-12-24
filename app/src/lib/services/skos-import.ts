@@ -8,7 +8,7 @@
 import { Parser, type Quad } from 'n3';
 import { SKOS, SKOS_NS } from '#lib/utils/iri.js';
 import { isSafeSparqlIri } from '#lib/utils/sparql-safe.js';
-import { MAPPING_KINDS, textIn, findSimilarConcepts, type Concept, type ConceptMapping, type LangText, type MappingKind } from './skos-concept';
+import { MAPPING_KINDS, textIn, findSimilarConcepts, type Concept, type ConceptMapping, type DefaultedLiteral, type LangText, type MappingKind } from './skos-concept';
 import { collectionsFromQuads, type SkosCollection } from './skos-collection';
 import type { SkosVocabulary } from './skos-export';
 
@@ -75,6 +75,11 @@ export interface ParsedImport {
 	 *  importer's own names, not the loaded vocabulary); merged into the plan's `similar` alongside the
 	 *  new-vs-existing-vocabulary matches `buildImportPlan` finds itself. Turtle/flat CSV never set this. */
 	similar?: SimilarEntry[];
+	/** Every literal the dialog's default import language tagged (import-lang STORY-685), across concepts,
+	 *  schemes and collections; absent/empty when no default language was given, and never set by the CSV/
+	 *  hierarchical readers (STORY-685 covers Turtle only). Preview-only provenance -- never written, see
+	 *  `PropertyChange.defaulted`/`PlanEntry.hasDefaultedLanguage`. */
+	defaultedLiterals?: DefaultedLiteral[];
 }
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -110,7 +115,14 @@ const pushUnique = <T>(list: T[], value: T) => {
 	if (!list.some((x) => JSON.stringify(x) === JSON.stringify(value))) list.push(value);
 };
 
-export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}): ParsedImport {
+export interface ImportTurtleOptions {
+	/** Tags every language-bearing literal (prefLabel/altLabel/hiddenLabel/definition/scopeNote on a concept,
+	 *  name/description on a scheme, prefLabel on a collection) that carries no `xml:lang` of its own; an
+	 *  already-tagged literal is left untouched. Mirrors `parseHierarchyCsv`'s `options.language`. */
+	language?: string;
+}
+
+export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}, options: ImportTurtleOptions = {}): ParsedImport {
 	const cap = { ...DEFAULT_IMPORT_LIMITS, ...limits };
 	if (text.length > cap.maxBytes) throw new ImportRefused(`The file is too large (limit ${cap.maxBytes} characters)`);
 	let quads: Quad[];
@@ -169,7 +181,15 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 		if (kind === 'concept') conceptOf(iri);
 		if (kind === 'scheme') schemeOf(iri);
 	}
-	const lang = (q: Quad): LangText => ({ text: q.object.value, lang: 'language' in q.object ? (q.object.language as string) : '' });
+	const defaultLang = options.language ?? '';
+	const defaultedLiterals: DefaultedLiteral[] = [];
+	/** `property` names the base field (`prefLabel`, `definition`, `name`, ...), without a `@lang` suffix --
+	 *  it is only ever used to record provenance when the default actually fires. */
+	const lang = (q: Quad, property: string): LangText => {
+		const tag = 'language' in q.object ? (q.object.language as string) : '';
+		if (!tag && defaultLang) defaultedLiterals.push({ iri: q.subject.value, property, lang: defaultLang });
+		return { text: q.object.value, lang: tag || defaultLang };
+	};
 
 	for (const q of quads) {
 		const s = q.subject.value;
@@ -196,16 +216,18 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 		if (kind === 'scheme') {
 			const scheme = schemeOf(s);
 			if (p === `${RDFS}label`) {
-				const l = lang(q);
+				const l = lang(q, 'name');
 				setByLang(scheme.name, l);
 				(rdfsNamedLangs.get(s) ?? rdfsNamedLangs.set(s, new Set()).get(s)!).add(l.lang.toLowerCase());
 			}
 			else if (p === SKOS.prefLabel) {
 				// SKOS files name a scheme with skos:prefLabel; rdfs:label (what the app writes) wins per language when both are present.
-				const l = lang(q);
-				if (!rdfsNamedLangs.get(s)?.has(l.lang.toLowerCase())) setByLang(scheme.name, l);
+				// Checked without lang()'s side effect first, so a discarded (shadowed) literal never records a spurious default.
+				const rawTag = 'language' in q.object ? (q.object.language as string) : '';
+				const effectiveLang = rawTag || defaultLang;
+				if (!rdfsNamedLangs.get(s)?.has(effectiveLang.toLowerCase())) setByLang(scheme.name, lang(q, 'name'));
 			}
-			else if (p === `${RDFS}comment`) setByLang(scheme.description, lang(q));
+			else if (p === `${RDFS}comment`) setByLang(scheme.description, lang(q, 'description'));
 			else if (p === `${DCT}title`) scheme.title = q.object.value;
 			else if (p === `${DCT}creator`) scheme.creator = q.object.value;
 			else if (p === `${DCT}publisher`) scheme.publisher = q.object.value;
@@ -218,11 +240,11 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 			const c = conceptOf(s);
 			const o = q.object.value;
 			switch (p) {
-				case SKOS.prefLabel: pushUnique(c.prefLabels, lang(q)); break;
-				case SKOS.altLabel: pushUnique(c.altLabels, lang(q)); break;
-				case SKOS.hiddenLabel: pushUnique(c.hiddenLabels, lang(q)); break;
-				case SKOS.definition: setByLang(c.definitions, lang(q)); break;
-				case SKOS.scopeNote: setByLang(c.scopeNotes, lang(q)); break;
+				case SKOS.prefLabel: pushUnique(c.prefLabels, lang(q, 'prefLabel')); break;
+				case SKOS.altLabel: pushUnique(c.altLabels, lang(q, 'altLabel')); break;
+				case SKOS.hiddenLabel: pushUnique(c.hiddenLabels, lang(q, 'hiddenLabel')); break;
+				case SKOS.definition: setByLang(c.definitions, lang(q, 'definition')); break;
+				case SKOS.scopeNote: setByLang(c.scopeNotes, lang(q, 'scopeNote')); break;
 				case SKOS.notation: pushUnique(c.notation, o); break;
 				case SKOS.example: pushUnique(c.example, o); break;
 				case SKOS.editorialNote: pushUnique(c.editorialNote, o); break;
@@ -274,7 +296,9 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 	}
 
 	if (concepts.size > cap.maxConcepts) throw new ImportRefused(`The file has more than ${cap.maxConcepts} concepts`);
-	const collections = collectionsFromQuads(quads).filter((c) => !disjointBad.has(c.iri));
+	const collectionsRead = collectionsFromQuads(quads, { language: options.language });
+	const collections = collectionsRead.collections.filter((c) => !disjointBad.has(c.iri));
+	defaultedLiterals.push(...collectionsRead.defaultedLiterals);
 	const schemeList = [...schemes.values()].filter((s) => !disjointBad.has(s.iri));
 	const conceptList = [...concepts.values()].filter((c) => !disjointBad.has(c.iri));
 	return {
@@ -283,7 +307,8 @@ export function parseSkosTurtle(text: string, limits: Partial<ImportLimits> = {}
 		collections,
 		skipped: [...skippedMap.values()].sort((a, b) => (a.predicate < b.predicate ? -1 : 1)),
 		errors,
-		info
+		info,
+		defaultedLiterals
 	};
 }
 
@@ -295,6 +320,9 @@ export interface PropertyChange {
 	property: string;
 	before: string;
 	after: string;
+	/** True when this line's `after` was tagged by the dialog's default import language rather than the
+	 *  file itself (import-lang STORY-685); preview-only, never persisted. */
+	defaulted?: boolean;
 }
 
 interface EntryBase {
@@ -303,6 +331,10 @@ interface EntryBase {
 	changes: PropertyChange[];
 	/** Why an entry is `conflicting`. */
 	reason?: string;
+	/** True on a `new` entry when any of its literals was tagged by the dialog's default import language
+	 *  (import-lang STORY-685); never set for `changed`/`conflicting`/`unchanged`, which flag per `PropertyChange`
+	 *  line instead. Preview-only, never persisted. */
+	hasDefaultedLanguage?: boolean;
 }
 export type PlanEntry =
 	| (EntryBase & { kind: 'scheme'; imported: ImportedScheme })
@@ -338,26 +370,26 @@ function symmetricRelated(concepts: Concept[]): Map<string, Set<string>> {
 	return map;
 }
 
-function compareConcept(imp: ImportedConcept, ex: Concept, related: Map<string, Set<string>>): { changes: PropertyChange[]; conflict?: string } {
+function compareConcept(imp: ImportedConcept, ex: Concept, related: Map<string, Set<string>>, isDefaulted: (property: string, lang: string) => true | undefined): { changes: PropertyChange[]; conflict?: string } {
 	const changes: PropertyChange[] = [];
 	for (const l of imp.prefLabels) {
 		const same = ex.prefLabels.find((x) => x.lang.toLowerCase() === l.lang.toLowerCase());
 		if (same && same.text.trim() !== l.text.trim()) return { changes, conflict: `The preferred label in ${l.lang || 'no language'} differs: "${same.text}" in the vocabulary, "${l.text}" in the file` };
-		if (!same) changes.push({ property: 'prefLabel', before: '', after: showLabels([l]) });
+		if (!same) changes.push({ property: 'prefLabel', before: '', after: showLabels([l]), defaulted: isDefaulted('prefLabel', l.lang) });
 	}
 	const addedLabels = (property: string, imported: LangText[], existing: LangText[]) => {
 		const have = new Set(existing.map(keyOf));
 		const added = imported.filter((l) => !have.has(keyOf(l)));
-		if (added.length) changes.push({ property, before: showLabels(existing), after: showLabels(added) });
+		if (added.length) changes.push({ property, before: showLabels(existing), after: showLabels(added), defaulted: added.some((l) => isDefaulted(property, l.lang)) || undefined });
 	};
 	addedLabels('altLabel', imp.altLabels, ex.altLabels);
 	addedLabels('hiddenLabel', imp.hiddenLabels, ex.hiddenLabels);
-	const text = (property: string, imported: string, existing: string) => {
-		if (imported.trim() && imported.trim() !== existing.trim()) changes.push({ property, before: existing, after: imported });
+	const text = (property: string, imported: string, existing: string, defaulted?: boolean) => {
+		if (imported.trim() && imported.trim() !== existing.trim()) changes.push({ property, before: existing, after: imported, defaulted });
 	};
 	// One change per language, named `definition` (no language) or `definition@de`.
 	const perLanguage = (property: string, imported: LangText[], existing: LangText[]) => {
-		for (const v of imported) text(v.lang ? `${property}@${v.lang}` : property, v.text, textIn(existing, v.lang));
+		for (const v of imported) text(v.lang ? `${property}@${v.lang}` : property, v.text, textIn(existing, v.lang), isDefaulted(property, v.lang));
 	};
 	perLanguage('definition', imp.definitions, ex.definitions);
 	perLanguage('scopeNote', imp.scopeNotes, ex.scopeNotes);
@@ -384,6 +416,13 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 	const existingConcepts = new Map(existing.concepts.map((c) => [c.iri, c]));
 	const status = (changes: PropertyChange[]): PlanStatus => (changes.length ? 'changed' : 'unchanged');
 
+	// Which (iri, property, lang) triples the dialog's default import language tagged (import-lang STORY-685);
+	// empty, so both lookups below are always false, when the file carried no default.
+	const defaultedKey = (iri: string, property: string, lang: string) => `${iri}\u0000${property}\u0000${lang}`;
+	const defaultedSet = new Set((parsed.defaultedLiterals ?? []).map((d) => defaultedKey(d.iri, d.property, d.lang)));
+	const isDefaulted = (iri: string) => (property: string, lang: string): true | undefined => defaultedSet.has(defaultedKey(iri, property, lang)) || undefined;
+	const isDefaultedAny = (iri: string): true | undefined => (parsed.defaultedLiterals ?? []).some((d) => d.iri === iri) || undefined;
+
 	// Notations in use per scheme, by whoever holds them, to spot a clash.
 	const holders = new Map<string, Set<string>>();
 	const hold = (scheme: string, notation: string, iri: string) => {
@@ -396,14 +435,14 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 	const existingSchemes = new Map(existing.schemes.map((s) => [s.iri, s]));
 	for (const s of parsed.schemes) {
 		const ex = existingSchemes.get(s.iri);
-		if (!ex) { entries.push({ kind: 'scheme', iri: s.iri, status: 'new', changes: [], imported: s }); continue; }
+		if (!ex) { entries.push({ kind: 'scheme', iri: s.iri, status: 'new', changes: [], imported: s, hasDefaultedLanguage: isDefaultedAny(s.iri) }); continue; }
 		const changes: PropertyChange[] = [];
-		const diff = (property: string, imported: string, before: string) => {
-			if (imported.trim() && imported.trim() !== before.trim()) changes.push({ property, before, after: imported });
+		const diff = (property: string, imported: string, before: string, defaulted?: boolean) => {
+			if (imported.trim() && imported.trim() !== before.trim()) changes.push({ property, before, after: imported, defaulted });
 		};
 		// One change per language, named `name` (no language) or `name@de`, mirroring `compareConcept`'s `perLanguage`.
 		const diffPerLanguage = (property: string, imported: LangText[], existing: LangText[]) => {
-			for (const v of imported) if (v.text.trim()) diff(v.lang ? `${property}@${v.lang}` : property, v.text, textIn(existing, v.lang));
+			for (const v of imported) if (v.text.trim()) diff(v.lang ? `${property}@${v.lang}` : property, v.text, textIn(existing, v.lang), isDefaulted(s.iri)(property, v.lang));
 		};
 		diffPerLanguage('name', s.name, ex.name);
 		diffPerLanguage('description', s.description, ex.description);
@@ -419,11 +458,11 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 		const ex = existingConcepts.get(c.iri);
 		let entry: PlanEntry;
 		if (!ex) {
-			entry = { kind: 'concept', iri: c.iri, status: 'new', changes: [], imported: c };
+			entry = { kind: 'concept', iri: c.iri, status: 'new', changes: [], imported: c, hasDefaultedLanguage: isDefaultedAny(c.iri) };
 			const label = c.prefLabels[0]?.text ?? '';
 			for (const m of findSimilarConcepts(label, existing.concepts)) similar.push({ importedIri: c.iri, existingIri: m.iri, match: m.match, via: m.via, label: m.label });
 		} else {
-			const { changes, conflict } = compareConcept(c, ex, related);
+			const { changes, conflict } = compareConcept(c, ex, related, isDefaulted(c.iri));
 			entry = conflict
 				? { kind: 'concept', iri: c.iri, status: 'conflicting', changes, imported: c, reason: conflict }
 				: { kind: 'concept', iri: c.iri, status: status(changes), changes, imported: c };
@@ -440,7 +479,7 @@ export function buildImportPlan(parsed: ParsedImport, existing: Pick<SkosVocabul
 	const existingCollections = new Map(existing.collections.map((c) => [c.iri, c]));
 	for (const col of parsed.collections) {
 		const ex = existingCollections.get(col.iri);
-		if (!ex) { entries.push({ kind: 'collection', iri: col.iri, status: 'new', changes: [], imported: col }); continue; }
+		if (!ex) { entries.push({ kind: 'collection', iri: col.iri, status: 'new', changes: [], imported: col, hasDefaultedLanguage: isDefaultedAny(col.iri) }); continue; }
 		const clash = col.prefLabels.find((l) => ex.prefLabels.some((x) => x.lang.toLowerCase() === l.lang.toLowerCase() && x.text.trim() !== l.text.trim()));
 		if (clash) {
 			entries.push({ kind: 'collection', iri: col.iri, status: 'conflicting', changes: [], imported: col, reason: `The preferred label in ${clash.lang || 'no language'} differs: "${clash.text}" in the file` });

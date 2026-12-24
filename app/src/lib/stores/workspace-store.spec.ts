@@ -15,7 +15,8 @@ describe('workspaceStore', () => {
 		const workspace: FetchedWorkspace = {
 			iri: 'http://example.org/ws/1',
 			label: 'Default',
-			defaultNamespaceBaseIri: null
+			defaultNamespaceBaseIri: null,
+			preferredLanguage: null
 		};
 		vi.spyOn(sparqlConnector, 'fetchWorkspaces').mockResolvedValueOnce([workspace]);
 
@@ -28,7 +29,8 @@ describe('workspaceStore', () => {
 		const makeWs = (iri: string, label: string): FetchedWorkspace => ({
 			iri,
 			label,
-			defaultNamespaceBaseIri: null
+			defaultNamespaceBaseIri: null,
+			preferredLanguage: null
 		});
 		vi.spyOn(sparqlConnector, 'fetchWorkspaces').mockResolvedValueOnce([
 			makeWs('http://example.org/ws/1', 'Zeta Diagram'),
@@ -49,7 +51,8 @@ describe('workspaceStore', () => {
 		const makeWs = (iri: string, label: string): FetchedWorkspace => ({
 			iri,
 			label,
-			defaultNamespaceBaseIri: null
+			defaultNamespaceBaseIri: null,
+			preferredLanguage: null
 		});
 		vi.spyOn(sparqlConnector, 'fetchWorkspaces').mockResolvedValueOnce([
 			makeWs('http://example.org/ws/Zebra', 'Named'),

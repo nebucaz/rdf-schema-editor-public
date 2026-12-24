@@ -64,6 +64,13 @@
 			if needed, and accept. New concepts start as <em>proposed</em>; the class is linked to its concept.
 		</p>
 		<table>
+			<colgroup>
+				<col style="width: 16%;" />
+				<col style="width: 16%;" />
+				<col style="width: 18%;" />
+				<col style="width: 42%;" />
+				<col style="width: 8%;" />
+			</colgroup>
 			<thead><tr><th>Class</th><th>What happens</th><th>Label</th><th>Definition</th><th></th></tr></thead>
 			<tbody>
 				{#each drafts as d (d.proposal.classIri)}
@@ -97,6 +104,7 @@
 <style>
 	table {
 		width: 100%;
+		table-layout: fixed;
 		border-collapse: collapse;
 		font-size: 0.88rem;
 	}
@@ -107,6 +115,7 @@
 		padding: 0.35rem 0.5rem;
 		border-bottom: 1px solid var(--color-border);
 		vertical-align: top;
+		overflow-wrap: break-word;
 	}
 
 	input,

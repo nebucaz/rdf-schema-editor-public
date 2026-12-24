@@ -30,6 +30,15 @@ export interface LangText {
 	lang: string;
 }
 
+/** Records that a Turtle import's literal (import-lang STORY-685) had no `xml:lang` of its own and was tagged
+ *  by the dialog-level default language instead -- preview-only provenance, never persisted. `property` is the
+ *  base field name (`prefLabel`, `definition`, `name`, ...), without a `@lang` suffix. */
+export interface DefaultedLiteral {
+	iri: string;
+	property: string;
+	lang: string;
+}
+
 export interface ConceptDraft {
 	prefLabels: LangText[];
 	altLabels: LangText[];

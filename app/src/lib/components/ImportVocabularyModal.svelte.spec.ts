@@ -120,12 +120,13 @@ describe('ImportVocabularyModal (STORY-418)', () => {
 });
 
 describe('Import language controls (STORY-624)', () => {
-	it('offers an Import language field for a CSV file but not for Turtle', async () => {
+	it('offers an Import language field for a CSV file and for Turtle alike (STORY-684)', async () => {
 		setup({ existing: { schemes: [], concepts: [], collections: [] } });
 		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.csv', 'prefLabel\r\nFoo\r\n')] } });
 		expect(await screen.findByLabelText('Import language')).toBeTruthy();
-		await choose('terms.ttl', TTL);
-		expect(screen.queryByLabelText('Import language')).toBeNull();
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL)] } });
+		await screen.findByText('Where it lands');
+		expect(screen.getByLabelText('Import language')).toBeTruthy();
 	});
 
 	it('leaving the import language blank preserves today\'s exact behaviour (untagged columns import untagged)', async () => {
@@ -202,6 +203,106 @@ describe('Import language controls (STORY-624)', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
 		await waitFor(() => expect(onApply).toHaveBeenCalled());
 		expect(onApply.mock.calls[0][0].primaryLanguage).toBeUndefined();
+	});
+});
+
+describe('Import language for Turtle (STORY-684)', () => {
+	const TTL_UNTAGGED = `@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <${FIXTURE_BASE}#> .
+ex:Brand a skos:Concept ; skos:prefLabel "Brand" ; skos:definition "A mark." .
+`;
+
+	it('leaving it blank for a Turtle file preserves today\'s exact behavior (untagged literals import untagged)', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await choose('terms.ttl', TTL_UNTAGGED);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.concepts[0].draft.prefLabels).toEqual([{ text: 'Brand', lang: '' }]);
+		expect(w.concepts[0].draft.definitions).toEqual([{ text: 'A mark.', lang: '' }]);
+		expect(w.primaryLanguage).toBeUndefined();
+	});
+
+	it('setting it and previewing a Turtle file tags every untagged literal with that language', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL_UNTAGGED)] } });
+		await screen.findByText('Where it lands');
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.concepts[0].draft.prefLabels).toEqual([{ text: 'Brand', lang: 'de' }]);
+		expect(w.concepts[0].draft.definitions).toEqual([{ text: 'A mark.', lang: 'de' }]);
+	});
+
+	it('an invalid language tag blocks Preview import for Turtle, the same way it already does for CSV', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL_UNTAGGED)] } });
+		await screen.findByText('Where it lands');
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: '!!not-valid' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		expect(await screen.findByRole('alert')).toHaveTextContent(/Invalid language tag/);
+		expect(onApply).not.toHaveBeenCalled();
+	});
+
+	it('sets the new scheme\'s primaryLanguage to the chosen Import language on a Turtle import', async () => {
+		const { onApply } = setup({ existing: { schemes: [], concepts: [], collections: [] } });
+		const ttlWithScheme = `@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex: <${FIXTURE_BASE}#> .
+ex:S a skos:ConceptScheme ; rdfs:label "Glossary" .
+ex:Brand a skos:Concept ; skos:prefLabel "Brand" ; skos:inScheme ex:S .
+`;
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', ttlWithScheme)] } });
+		await screen.findByText('Where it lands');
+		await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: 'de' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply import' }));
+		await waitFor(() => expect(onApply).toHaveBeenCalled());
+		const w = onApply.mock.calls[0][0];
+		expect(w.primaryLanguage).toBe('de');
+		expect(w.schemes[0].scheme.name).toEqual([{ text: 'Glossary', lang: 'de' }]);
+	});
+});
+
+describe('Preview marks auto-tagged literals (STORY-685)', () => {
+	const TTL_MIXED = `@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <${FIXTURE_BASE}#> .
+ex:Brand a skos:Concept ; skos:prefLabel "Brand" .
+ex:Manager a skos:Concept ; skos:prefLabel "Manager"@en ; skos:definition "A leader." .
+`;
+
+	async function previewWithLanguage(lang: string) {
+		setup({ existing: lang ? fixtureVocabulary() : { schemes: [], concepts: [], collections: [] } });
+		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL_MIXED)] } });
+		await screen.findByText('Where it lands');
+		if (lang) await fireEvent.input(screen.getByLabelText('Import language'), { target: { value: lang } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+	}
+
+	it('marks a new entry with a defaulted literal, next to its title, without a per-label list', async () => {
+		await previewWithLanguage('de');
+		const brandRow = (await screen.findByLabelText('Import Brand')).closest('li')!;
+		expect(brandRow.textContent).toMatch(/default language/i);
+	});
+
+	it('does not mark a new entry when no default language was given at all', async () => {
+		await previewWithLanguage('');
+		const brandRow = (await screen.findByLabelText('Import Brand')).closest('li')!;
+		expect(brandRow.textContent).not.toMatch(/default language/i);
+	});
+
+	it('marks the defaulted PropertyChange line on the Changed tab, leaving the explicitly-tagged line unmarked', async () => {
+		await previewWithLanguage('de');
+		await fireEvent.click(await screen.findByRole('tab', { name: /^Changed/ }));
+		const managerItem = screen.getByText('Manager').closest('li')!;
+		expect(managerItem.textContent).toMatch(/definition.*default language/is);
+	});
+
+	it('shows no defaulted markers anywhere when "Import language" is left blank', async () => {
+		await previewWithLanguage('');
+		expect(screen.queryByText(/default language/i)).toBeNull();
 	});
 });
 
@@ -328,7 +429,7 @@ describe('Hierarchical import dialog UI (STORY-628)', () => {
 		await fireEvent.change(screen.getByLabelText('Vocabulary file'), { target: { files: [file('terms.ttl', TTL)] } });
 		await screen.findByText('Where it lands');
 		expect(screen.queryByLabelText('New scheme name')).toBeNull();
-		expect(screen.queryByLabelText('Import language')).toBeNull();
+		expect((screen.getByLabelText('Import language') as HTMLInputElement).value).toBe('');
 		await fireEvent.change(screen.getByLabelText('Scheme for every concept'), { target: { value: '__new__' } });
 		expect((screen.getByLabelText('New scheme name') as HTMLInputElement).value).toBe('');
 	});

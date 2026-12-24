@@ -31,14 +31,31 @@
 	import {
 		UNCLASSIFIED_FACET,
 		CONCEPT_FACET,
+		CLASS_FACET,
+		PROPERTY_FACET,
+		NODE_SHAPE_FACET,
+		CONCEPT_SCHEME_FACET,
+		COLLECTION_FACET,
 		PushedSearches,
 		buildIdentitySearchUrl,
 		createSearchSequence,
 		parseIdentitySearchParams
 	} from '#lib/utils/identity-search-url.js';
+	import { OWL } from '#lib/services/turtle.js';
+	import { identitySchemaConstructsStore } from '#lib/stores/identity-schema-constructs-store.js';
 	import { prettifyLocalName } from '#lib/utils/resource-page-format.js';
 	import { buildClassHierarchyIndex, type ClassHierarchyIndex } from '#lib/utils/namespace-color.js';
 					import { DEFAULT_NAMESPACE_BASE_IRI } from '#lib/config.js';
+
+	/** class-instances STORY-687/688/691: "show schema/vocabulary constructs" toggle — read from the
+	 *  per-browser store on mount; `IdentitySearchBar`'s checkbox writes it back through this setter
+	 *  (and, when a now-hidden construct facet was selected, clears it and re-searches on its own). */
+	let showSchemaConstructs = $state(false);
+
+	function handleToggleSchemaConstructs(show: boolean): void {
+		showSchemaConstructs = show;
+		identitySchemaConstructsStore.setShowSchemaConstructs(show);
+	}
 
 	const PAGE_SIZE = 50;
 	const BREADCRUMB_MAX = 3;
@@ -178,15 +195,33 @@
 	// disabled until a class facet is active, matching the seed request's own framing.
 	let addIdentityClassIri = $state<string | null>(null);
 
+	/** None of these (class-instances STORY-691) is a real schema class any more than `CONCEPT_FACET`
+	 *  is — each selects a *kind* of schema/vocabulary construct, not a class individuals can be typed
+	 *  as, so "Add identity" stays disabled for all of them, the same way it already is for Concept. */
+	const SCHEMA_CONSTRUCT_FACETS: readonly string[] = [
+		CLASS_FACET,
+		PROPERTY_FACET,
+		NODE_SHAPE_FACET,
+		CONCEPT_SCHEME_FACET,
+		COLLECTION_FACET
+	];
+
+	function isAddableClassFacet(classIriValue: string | null): classIriValue is string {
+		return (
+			!!classIriValue &&
+			classIriValue !== UNCLASSIFIED_FACET &&
+			classIriValue !== CONCEPT_FACET &&
+			!SCHEMA_CONSTRUCT_FACETS.includes(classIriValue)
+		);
+	}
+
 	function namespacePrefixFor(namespaceBaseIri: string): string {
 		return namespaceStore.namespaces.find((ns) => ns.baseIri === namespaceBaseIri)?.prefix ?? namespaceBaseIri;
 	}
 
 	function openAddIdentityModal() {
 		const classIriValue = lastFacets.classIri;
-		// Neither sentinel is a real schema class: Unclassified has no class to add one for, and a
-		// concept is created/edited on /vocabulary, never through MemberForm (STORY-651).
-		if (!classIriValue || classIriValue === UNCLASSIFIED_FACET || classIriValue === CONCEPT_FACET) return;
+		if (!isAddableClassFacet(classIriValue)) return;
 		addIdentityClassIri = classIriValue;
 	}
 
@@ -283,6 +318,14 @@
 		if (!classIriValue || classIriValue === UNCLASSIFIED_FACET) return undefined;
 		// A concept is never a subClassOf node, so there is no closure to compute (move-concept STORY-650).
 		if (classIriValue === CONCEPT_FACET) return [CONCEPT_FACET];
+		// class-instances STORY-691: none of the five schema/vocabulary construct facets are subClassOf
+		// nodes either — exact matches only, no closure. PROPERTY_FACET is the one combined sentinel
+		// (STORY-690's property arm matches either real type), so it alone expands to two IRIs.
+		if (classIriValue === CLASS_FACET) return [CLASS_FACET];
+		if (classIriValue === PROPERTY_FACET) return [OWL.ObjectProperty, OWL.DatatypeProperty];
+		if (classIriValue === NODE_SHAPE_FACET) return [NODE_SHAPE_FACET];
+		if (classIriValue === CONCEPT_SCHEME_FACET) return [CONCEPT_SCHEME_FACET];
+		if (classIriValue === COLLECTION_FACET) return [COLLECTION_FACET];
 		const childrenBySuper = new Map<string, string[]>();
 		for (const { sub, super: superIri } of subClassOf) {
 			const children = childrenBySuper.get(superIri) ?? [];
@@ -348,6 +391,7 @@
 				namespaceBaseIri: facets.namespaceBaseIri ?? undefined,
 				syncSource: facets.syncSource ?? undefined,
 				syncStatus: facets.syncStatus ?? undefined,
+				includeSchemaConstructs: showSchemaConstructs,
 				limit: PAGE_SIZE,
 				offset: 0,
 				signal: abort.signal
@@ -385,6 +429,7 @@
 				namespaceBaseIri: lastFacets.namespaceBaseIri ?? undefined,
 				syncSource: lastFacets.syncSource ?? undefined,
 				syncStatus: lastFacets.syncStatus ?? undefined,
+				includeSchemaConstructs: showSchemaConstructs,
 				limit: PAGE_SIZE,
 				offset: nextOffset,
 				after: lastFacets.classIri === UNCLASSIFIED_FACET ? keysetAfter(results) : undefined
@@ -455,6 +500,7 @@
 	}
 
 	onMount(() => {
+		showSchemaConstructs = identitySchemaConstructsStore.getShowSchemaConstructs();
 		void namespaceStore.ensureLoaded();
 		// Schema only: the page never needs individuals or their relations, and the shared store hands the same
 		// copy to the Explore graph (reduce-requests STORY-297).
@@ -485,15 +531,17 @@
 				{classes}
 				namespaces={namespaceStore.namespaces}
 				{isLoading}
+				{showSchemaConstructs}
 				onSearch={(values) => void runSearch(values)}
 				onClear={handleClear}
+				onToggleSchemaConstructs={handleToggleSchemaConstructs}
 			/>
 		</div>
 		<button
 			type="button"
 			class="add-identity-btn"
-			disabled={!lastFacets.classIri || lastFacets.classIri === UNCLASSIFIED_FACET || lastFacets.classIri === CONCEPT_FACET}
-			title={lastFacets.classIri && lastFacets.classIri !== UNCLASSIFIED_FACET && lastFacets.classIri !== CONCEPT_FACET ? 'Add a new identity for this class' : 'Select a class to add an identity'}
+			disabled={!isAddableClassFacet(lastFacets.classIri)}
+			title={isAddableClassFacet(lastFacets.classIri) ? 'Add a new identity for this class' : 'Select a class to add an identity'}
 			onclick={() => void openAddIdentityModal()}
 		>
 			+ Add identity

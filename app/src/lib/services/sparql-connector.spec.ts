@@ -31,6 +31,7 @@ import {
 	WORKSPACE_MEMBERSHIP_X_PREDICATE_IRI,
 	WORKSPACE_MEMBERSHIP_Y_PREDICATE_IRI,
 	WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI,
+	WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI,
 	WORKSPACE_BACKFILL_COMPLETE_PREDICATE_IRI,
 	workspaceIri,
 	workspaceMembershipIri,
@@ -73,7 +74,9 @@ import {
 	SYNC_SOURCE_PREDICATE_IRI,
 	SYNC_STATUS_PREDICATE_IRI,
 	SKOS,
-	conceptIri
+	conceptIri,
+	conceptSchemeIri,
+	collectionIri
 } from '../utils/iri';
 import { DEFAULT_NAMESPACE_BASE_IRI, SCHEMA_GRAPH, namespaceGraphs } from '../config';
 import { RDF, RDFS, OWL, SH, DCAT, DCT, PROV, parseTurtle } from './turtle';
@@ -5873,6 +5876,28 @@ describe('SparqlConnector — Workspace CRUD (STORY-072)', () => {
 		expect(updates[0]).toContain(`<${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> <${govBase}>`);
 	});
 
+	it('insertWorkspace stores the optional preferred-language triple', async () => {
+		const { fn, updates } = mockWorkspaceFetch({ workspaceClassExists: true, workspaceExists: false });
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.insertWorkspace('Project Overview', undefined, 'de');
+
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain(`<${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> "de"`);
+	});
+
+	it('insertWorkspace throws on an invalid preferred-language tag and writes nothing', async () => {
+		const { fn, updates } = mockWorkspaceFetch({ workspaceClassExists: true, workspaceExists: false });
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await expect(connector.insertWorkspace('Project Overview', undefined, 'not a tag')).rejects.toThrow(
+			/Invalid language tag/
+		);
+		expect(updates).toHaveLength(0);
+	});
+
 	it('insertWorkspace rejects an empty name without making any request', async () => {
 		const { fn } = mockWorkspaceFetch();
 		vi.stubGlobal('fetch', fn);
@@ -5939,7 +5964,9 @@ describe('SparqlConnector — Workspace CRUD (STORY-072)', () => {
 		const connector = new SparqlConnector('/api/sparql');
 		const workspaces = await connector.fetchWorkspaces();
 
-		expect(workspaces).toEqual([{ iri: ws, label: 'Project Overview', defaultNamespaceBaseIri: govBase }]);
+		expect(workspaces).toEqual([
+			{ iri: ws, label: 'Project Overview', defaultNamespaceBaseIri: govBase, preferredLanguage: null }
+		]);
 	});
 
 	it('fetchWorkspaces defaults an unset default namespace to null', async () => {
@@ -5960,7 +5987,38 @@ describe('SparqlConnector — Workspace CRUD (STORY-072)', () => {
 		const connector = new SparqlConnector('/api/sparql');
 		const workspaces = await connector.fetchWorkspaces();
 
-		expect(workspaces).toEqual([{ iri: ws, label: 'Default', defaultNamespaceBaseIri: null }]);
+		expect(workspaces).toEqual([
+			{ iri: ws, label: 'Default', defaultNamespaceBaseIri: null, preferredLanguage: null }
+		]);
+	});
+
+	it('fetchWorkspaces maps the optional preferred-language binding', async () => {
+		const ws = workspaceIri('Project Overview');
+		const fn = vi.fn(async () =>
+			new Response(
+				JSON.stringify({
+					head: { vars: ['ws', 'label', 'lang'] },
+					results: {
+						bindings: [
+							{
+								ws: { type: 'uri', value: ws },
+								label: { type: 'literal', value: 'Project Overview' },
+								lang: { type: 'literal', value: 'de' }
+							}
+						]
+					}
+				}),
+				{ status: 200 }
+			)
+		);
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const workspaces = await connector.fetchWorkspaces();
+
+		expect(workspaces).toEqual([
+			{ iri: ws, label: 'Project Overview', defaultNamespaceBaseIri: null, preferredLanguage: 'de' }
+		]);
 	});
 
 	it('renameWorkspace updates only rdfs:label — the workspace IRI is unchanged', async () => {
@@ -6000,6 +6058,69 @@ describe('SparqlConnector — Workspace CRUD (STORY-072)', () => {
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).toContain('DELETE WHERE');
 		expect(updates[0]).toContain(`<${ws}> <${WORKSPACE_DEFAULT_NAMESPACE_PREDICATE_IRI}> ?old`);
+	});
+
+	it('updateWorkspacePreferredLanguage sets the preferred-language predicate, lower-cased and trimmed', async () => {
+		const { fn, updates } = mockWorkspaceFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const ws = workspaceIri('Project Overview');
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.updateWorkspacePreferredLanguage(ws, ' DE ');
+
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain(`<${ws}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> "de"`);
+	});
+
+	it('updateWorkspacePreferredLanguage replaces an existing value rather than leaving two triples', async () => {
+		const { fn, updates } = mockWorkspaceFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const ws = workspaceIri('Project Overview');
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.updateWorkspacePreferredLanguage(ws, 'de');
+		await connector.updateWorkspacePreferredLanguage(ws, 'fr');
+
+		expect(updates).toHaveLength(2);
+		expect(updates[1]).toContain(`DELETE { <${ws}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?old }`);
+		expect(updates[1]).toContain(`<${ws}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> "fr"`);
+	});
+
+	it('updateWorkspacePreferredLanguage with null removes the preferred-language predicate', async () => {
+		const { fn, updates } = mockWorkspaceFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const ws = workspaceIri('Project Overview');
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.updateWorkspacePreferredLanguage(ws, null);
+
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain('DELETE WHERE');
+		expect(updates[0]).toContain(`<${ws}> <${WORKSPACE_PREFERRED_LANGUAGE_PREDICATE_IRI}> ?old`);
+	});
+
+	it('updateWorkspacePreferredLanguage with an empty string also clears the predicate, with no error', async () => {
+		const { fn, updates } = mockWorkspaceFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const ws = workspaceIri('Project Overview');
+		const connector = new SparqlConnector('/api/sparql');
+		await expect(connector.updateWorkspacePreferredLanguage(ws, '')).resolves.toBeUndefined();
+
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toContain('DELETE WHERE');
+	});
+
+	it('updateWorkspacePreferredLanguage throws on an invalid tag and writes nothing', async () => {
+		const { fn, updates } = mockWorkspaceFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const ws = workspaceIri('Project Overview');
+		const connector = new SparqlConnector('/api/sparql');
+		await expect(connector.updateWorkspacePreferredLanguage(ws, 'not a tag')).rejects.toThrow(
+			/Invalid language tag/
+		);
+		expect(updates).toHaveLength(0);
 	});
 
 	it('deleteWorkspace removes the workspace\'s own triples and every membership row referencing it', async () => {
@@ -7017,7 +7138,7 @@ describe('SparqlConnector — exportWorkspaceBundle (workspace-export STORY-090)
 		}
 	) {
 		vi.spyOn(connector, 'fetchWorkspaces').mockResolvedValue([
-			{ iri: ws, label: 'Project Overview', defaultNamespaceBaseIri: null }
+			{ iri: ws, label: 'Project Overview', defaultNamespaceBaseIri: null, preferredLanguage: null }
 		]);
 		vi.spyOn(connector, 'fetchWorkspaceMembers').mockResolvedValue(fixture.members ?? []);
 		vi.spyOn(connector, 'fetchNotesForWorkspace').mockResolvedValue(fixture.notes ?? []);
@@ -8950,15 +9071,16 @@ describe('SparqlConnector — searchIndividuals (STORY-115)', () => {
 		);
 	});
 
-	it('namespaceBaseIri facet narrows via FILTER(?ig = <...>), the graph var doubling as namespace', async () => {
+	it('namespaceBaseIri facet narrows via FILTER(?ig = <...>), the graph var doubling as namespace — matching the instances, vocab, schema and shapes graphs alike (class-instances STORY-691), so a class/property/shape row in that namespace is never silently filtered out', async () => {
 		const { fn, queries } = mockSearchIndividualsFetch([aliceBinding()]);
 		vi.stubGlobal('fetch', fn);
 
 		const connector = new SparqlConnector('/api/sparql');
 		await connector.searchIndividuals({ namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI });
 
+		const graphs = namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI, { vocab: true });
 		expect(queries[0]).toContain(
-			`FILTER(?ig = <${DEFAULT_NAMESPACE_BASE_IRI}> || ?ig = <${namespaceGraphs(DEFAULT_NAMESPACE_BASE_IRI, { vocab: true }).vocab}>)`
+			`FILTER(?ig = <${DEFAULT_NAMESPACE_BASE_IRI}> || ?ig = <${graphs.vocab}> || ?ig = <${graphs.schema}> || ?ig = <${graphs.shapes}>)`
 		);
 
 		await expect(connector.searchIndividuals({ namespaceBaseIri: '<bad>' })).rejects.toThrow(
@@ -9210,6 +9332,322 @@ describe('SparqlConnector — searchIndividuals (STORY-115)', () => {
 		const secondPage = await connector.searchIndividuals({ limit: 2, offset: 2 });
 		expect(secondPage.results.map((r) => r.iri)).toEqual([bob2]);
 		expect(secondPage.results.some((r) => r.iri === alice || r.iri === concept)).toBe(false);
+	});
+});
+
+describe('SparqlConnector — searchIndividuals class UNION arm (class-instances STORY-689)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const personClass = classIri('Person');
+	const alice = individualIri(personClass, 'Alice');
+	const appClass = classIri('Application');
+
+	function aliceBinding(): SparqlBinding {
+		return {
+			i: { type: 'uri', value: alice },
+			type: { type: 'uri', value: personClass },
+			label: { type: 'literal', value: 'Alice' },
+			ig: { type: 'uri', value: DEFAULT_NAMESPACE_BASE_IRI }
+		};
+	}
+
+	function classBinding(overrides: Partial<Record<string, { type: string; value: string }>> = {}): SparqlBinding {
+		return {
+			i: { type: 'uri', value: appClass },
+			type: { type: 'uri', value: OWL.Class },
+			label: { type: 'literal', value: 'Application' },
+			ig: { type: 'uri', value: DEFAULT_GRAPHS.schema },
+			...overrides
+		};
+	}
+
+	it('omits the class arm entirely when includeSchemaConstructs is false/omitted — byte-for-byte unchanged query', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([aliceBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		await connector.searchIndividuals({});
+		const off = queries[0];
+
+		vi.unstubAllGlobals();
+		const { fn: fn2, queries: queries2 } = mockSearchIndividualsFetch([aliceBinding()]);
+		vi.stubGlobal('fetch', fn2);
+		await connector.searchIndividuals({ includeSchemaConstructs: false });
+
+		expect(queries2[0]).toBe(off);
+		expect(off).not.toContain('?i a owl:Class .');
+	});
+
+	it('adds a class UNION arm matching ?i a owl:Class directly (no ?type a owl:Class cross-graph join) when includeSchemaConstructs is true', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([classBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain('?i a owl:Class .');
+		expect(page.results).toEqual([
+			{
+				iri: appClass,
+				label: 'Application',
+				classIri: OWL.Class,
+				namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it("excludes the app's own reserved default-namespace classes from the class arm's query", async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([classBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain(`FILTER(?ig != <${DEFAULT_GRAPHS.schema}>)`);
+	});
+
+	it('a class row with no rdfs:label falls back to its prettified local name', async () => {
+		const { fn } = mockSearchIndividualsFetch([
+			classBinding({ label: undefined as unknown as SparqlBinding['label'] })
+		]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(page.results[0].label).toBe(extractLocalName(appClass));
+	});
+
+	it('mixes a class row and an ordinary individual row in one unfiltered search', async () => {
+		const { fn } = mockSearchIndividualsFetch([aliceBinding(), classBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(page.results.map((r) => r.iri).sort()).toEqual([alice, appClass].sort());
+	});
+
+	it('namespace filter matches a class row living in that namespace\'s /schema graph, not just its instances/vocab graphs', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([classBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({
+			includeSchemaConstructs: true,
+			namespaceBaseIri: DEFAULT_NAMESPACE_BASE_IRI
+		});
+
+		expect(queries[0]).toContain(`?ig = <${DEFAULT_GRAPHS.schema}>`);
+		expect(page.results).toHaveLength(1);
+	});
+});
+
+describe('SparqlConnector — searchIndividuals property/shape/scheme/collection UNION arms (class-instances STORY-690)', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const customBase = 'https://example.org/vocab-ns';
+	const customGraphs = namespaceGraphs(customBase, { vocab: true });
+	const appClass = classIri('Application');
+	const ownsProp = propertyIri(appClass, 'owns');
+	const appShape = nodeShapeIri(appClass);
+	const glossaryScheme = conceptSchemeIri('Business glossary', customBase);
+	const regionCollection = collectionIri('Facet: region', customBase);
+
+	function propertyBinding(type: string, iri = ownsProp): SparqlBinding {
+		return {
+			i: { type: 'uri', value: iri },
+			type: { type: 'uri', value: type },
+			label: { type: 'literal', value: 'owns' },
+			ig: { type: 'uri', value: customGraphs.schema }
+		};
+	}
+
+	function shapeBinding(): SparqlBinding {
+		return {
+			i: { type: 'uri', value: appShape },
+			type: { type: 'uri', value: SH.NodeShape },
+			label: { type: 'literal', value: 'ApplicationShape' },
+			ig: { type: 'uri', value: customGraphs.shapes }
+		};
+	}
+
+	function schemeBinding(): SparqlBinding {
+		return {
+			i: { type: 'uri', value: glossaryScheme },
+			type: { type: 'uri', value: SKOS.ConceptScheme },
+			label: { type: 'literal', value: 'Business glossary' },
+			ig: { type: 'uri', value: customGraphs.vocab! }
+		};
+	}
+
+	function collectionBinding(type: string): SparqlBinding {
+		return {
+			i: { type: 'uri', value: regionCollection },
+			type: { type: 'uri', value: type },
+			label: { type: 'literal', value: 'Facet: region' },
+			ig: { type: 'uri', value: customGraphs.vocab! }
+		};
+	}
+
+	it('omits all four arms when includeSchemaConstructs is false/omitted', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		await connector.searchIndividuals({});
+
+		expect(queries[0]).not.toContain(`${OWL.ObjectProperty}`);
+		expect(queries[0]).not.toContain(`${OWL.DatatypeProperty}`);
+		expect(queries[0]).not.toContain('sh:NodeShape');
+		expect(queries[0]).not.toContain(SKOS.ConceptScheme);
+		expect(queries[0]).not.toContain(SKOS.Collection);
+	});
+
+	it('property arm matches owl:ObjectProperty or owl:DatatypeProperty and reports each type', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([propertyBinding(OWL.ObjectProperty)]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain('owl:ObjectProperty');
+		expect(queries[0]).toContain('owl:DatatypeProperty');
+		expect(page.results).toEqual([
+			{
+				iri: ownsProp,
+				label: 'owns',
+				classIri: OWL.ObjectProperty,
+				namespaceBaseIri: customBase,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it('property arm excludes reserved default-namespace properties via the same graph exclusion', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain(`FILTER(?ig != <${DEFAULT_GRAPHS.schema}>)`);
+	});
+
+	it('shape arm matches sh:NodeShape, never a blank-node sh:PropertyShape (no IRI to match)', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([shapeBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain('?i a sh:NodeShape');
+		expect(queries[0]).not.toContain('sh:PropertyShape');
+		expect(page.results).toEqual([
+			{
+				iri: appShape,
+				label: 'ApplicationShape',
+				classIri: SH.NodeShape,
+				namespaceBaseIri: customBase,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it('shape arm excludes reserved default-namespace shapes via the same graph exclusion', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain(`FILTER(?ig != <${DEFAULT_GRAPHS.shapes}>)`);
+	});
+
+	it('namespace filter matches a shape row living in that namespace\'s /shapes graph', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([shapeBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({
+			includeSchemaConstructs: true,
+			namespaceBaseIri: customBase
+		});
+
+		expect(queries[0]).toContain(`?ig = <${customGraphs.shapes}>`);
+		expect(page.results).toHaveLength(1);
+	});
+
+	it('scheme arm matches skos:ConceptScheme, labelled with skos:prefLabel before rdfs:label', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([schemeBinding()]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain(`?i a <${SKOS.ConceptScheme}>`);
+		expect(queries[0]).toContain(`<${SKOS.prefLabel}>`);
+		expect(page.results).toEqual([
+			{
+				iri: glossaryScheme,
+				label: 'Business glossary',
+				classIri: SKOS.ConceptScheme,
+				namespaceBaseIri: customBase,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it('collection arm matches skos:Collection or skos:OrderedCollection', async () => {
+		const { fn, queries } = mockSearchIndividualsFetch([collectionBinding(SKOS.Collection)]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(queries[0]).toContain(`<${SKOS.Collection}>`);
+		expect(queries[0]).toContain(`<${SKOS.OrderedCollection}>`);
+		expect(page.results).toEqual([
+			{
+				iri: regionCollection,
+				label: 'Facet: region',
+				classIri: SKOS.Collection,
+				namespaceBaseIri: customBase,
+				syncSource: null,
+				syncStatus: null
+			}
+		]);
+	});
+
+	it('all five construct-kind rows and ordinary individuals can appear together in one unfiltered search', async () => {
+		const personClass = classIri('Person');
+		const alice = individualIri(personClass, 'Alice');
+		const aliceBinding: SparqlBinding = {
+			i: { type: 'uri', value: alice },
+			type: { type: 'uri', value: personClass },
+			label: { type: 'literal', value: 'Alice' },
+			ig: { type: 'uri', value: DEFAULT_NAMESPACE_BASE_IRI }
+		};
+		const { fn } = mockSearchIndividualsFetch([
+			aliceBinding,
+			propertyBinding(OWL.ObjectProperty),
+			shapeBinding(),
+			schemeBinding(),
+			collectionBinding(SKOS.Collection)
+		]);
+		vi.stubGlobal('fetch', fn);
+		const connector = new SparqlConnector('/api/sparql');
+
+		const page = await connector.searchIndividuals({ includeSchemaConstructs: true });
+
+		expect(page.results.map((r) => r.iri).sort()).toEqual(
+			[alice, ownsProp, appShape, glossaryScheme, regionCollection].sort()
+		);
 	});
 });
 
@@ -9936,6 +10374,100 @@ describe('SparqlConnector — fetchIdentityNeighborhood (STORY-117)', () => {
 
 		const linkQuery = queries.find((q) => q.includes('UNION'))!;
 		expect(linkQuery).toContain('LIMIT 500');
+	});
+
+	/** class-instances STORY-695: the seed/edge-endpoint join must also accept a type that is itself one
+	 *  of the five schema/vocabulary construct kinds or `skos:Concept` — not only a real, user-declared
+	 *  `owl:Class` — so Explore works from a class/property/shape/scheme/collection seed and (the
+	 *  pre-existing bug fixed in the same pass) a `skos:Concept` seed, which hit the identical
+	 *  `?type a owl:Class` join and silently returned nothing. */
+	const META_TYPES_CONDITION = `?type IN (owl:Class, owl:ObjectProperty, owl:DatatypeProperty, sh:NodeShape, <${SKOS.ConceptScheme}>, <${SKOS.Collection}>, <${SKOS.OrderedCollection}>, <${SKOS.Concept}>)`;
+
+	it('generalizes the seed-type join to also accept a schema/vocabulary construct or skos:Concept type, not only a real owl:Class', async () => {
+		const { fn, queries } = mockNeighborhoodFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.fetchIdentityNeighborhood([alice], 1);
+
+		const seedQuery = queries.find((q) => !q.includes('UNION'))!;
+		expect(seedQuery).toContain('EXISTS { GRAPH ?classGraph { ?type a owl:Class } }');
+		expect(seedQuery).toContain(META_TYPES_CONDITION);
+	});
+
+	it('generalizes the edge-endpoint join (both source and target type) the same way', async () => {
+		const { fn, queries } = mockNeighborhoodFetch();
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		await connector.fetchIdentityNeighborhood([alice], 1);
+
+		const linkQuery = queries.find((q) => q.includes('UNION'))!;
+		expect(linkQuery).toContain('EXISTS { GRAPH ?sourceClassGraph { ?sourceType a owl:Class } }');
+		expect(linkQuery).toContain(`?sourceType IN (owl:Class, owl:ObjectProperty, owl:DatatypeProperty, sh:NodeShape, <${SKOS.ConceptScheme}>, <${SKOS.Collection}>, <${SKOS.OrderedCollection}>, <${SKOS.Concept}>)`);
+		expect(linkQuery).toContain('EXISTS { GRAPH ?targetClassGraph { ?targetType a owl:Class } }');
+		expect(linkQuery).toContain(`?targetType IN (owl:Class, owl:ObjectProperty, owl:DatatypeProperty, sh:NodeShape, <${SKOS.ConceptScheme}>, <${SKOS.Collection}>, <${SKOS.OrderedCollection}>, <${SKOS.Concept}>)`);
+	});
+
+	it('an owl:Class seed resolves as a node, with property-domain and individual edges included (STORY-695)', async () => {
+		const propertyIri = 'urn:core#worksAt';
+		const instanceIri = alice;
+		const { fn } = mockNeighborhoodFetch({
+			seeds: [
+				{
+					i: { type: 'uri', value: personClass },
+					type: { type: 'uri', value: OWL.Class },
+					ig: { type: 'uri', value: SCHEMA_GRAPH }
+				}
+			],
+			links: [
+				{
+					source: { type: 'uri', value: propertyIri },
+					predicate: { type: 'uri', value: RDFS.domain },
+					target: { type: 'uri', value: personClass },
+					sourceType: { type: 'uri', value: OWL.ObjectProperty },
+					sourceTypeGraph: { type: 'uri', value: SCHEMA_GRAPH }
+				},
+				{
+					source: { type: 'uri', value: instanceIri },
+					predicate: { type: 'uri', value: knows },
+					target: { type: 'uri', value: personClass },
+					sourceType: { type: 'uri', value: personClass },
+					sourceTypeGraph: { type: 'uri', value: DEFAULT_GRAPHS.instances }
+				}
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const graph = await connector.fetchIdentityNeighborhood([personClass], 1);
+
+		expect(graph.nodes.map((n) => n.iri)).toEqual(
+			expect.arrayContaining([personClass, propertyIri, instanceIri])
+		);
+		expect(graph.links).toHaveLength(2);
+	});
+
+	it('a skos:Concept seed resolves as a node (the pre-existing Explore-on-concept gap, fixed by the same generalized join)', async () => {
+		const conceptIri = 'https://example.org/vocab-ns/vocab#BankFinance';
+		const { fn } = mockNeighborhoodFetch({
+			seeds: [
+				{
+					i: { type: 'uri', value: conceptIri },
+					type: { type: 'uri', value: SKOS.Concept },
+					label: { type: 'literal', value: 'Bank (finance)' },
+					ig: { type: 'uri', value: 'https://example.org/vocab-ns/vocab' }
+				}
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const graph = await connector.fetchIdentityNeighborhood([conceptIri], 1);
+
+		expect(graph.nodes).toEqual([
+			{ iri: conceptIri, label: 'Bank (finance)', classIri: SKOS.Concept, namespaceBaseIri: 'https://example.org/vocab-ns/vocab' }
+		]);
 	});
 });
 

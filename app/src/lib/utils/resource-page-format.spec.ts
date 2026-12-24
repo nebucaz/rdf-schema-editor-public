@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
 	buildPropertyRows,
+	classifyConstructKind,
 	deriveResourceHeader,
 	displayLabel,
 	formatLiteralValue,
 	labelOrPrettify,
 	prettifyLocalName,
+	resolveOwningClassIri,
 	splitOutgoingTriples
 } from './resource-page-format';
 import type { ResourcePageTriple } from '#lib/services/sparql-connector.js';
+import { OWL, RDFS, SH } from '#lib/services/turtle.js';
+import { SKOS } from '#lib/utils/iri.js';
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
@@ -165,5 +169,83 @@ describe('buildPropertyRows', () => {
 			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: ['go'], displayAsChips: false },
 			{ predicateIri: 'http://ex.org#owner', predicateLabel: 'prop', values: ['alice'], displayAsChips: false }
 		]);
+	});
+});
+
+describe('classifyConstructKind (class-instances STORY-692)', () => {
+	it('classifies a plain individual (no matching construct type) as "individual"', () => {
+		expect(classifyConstructKind({ typeIris: ['http://ex.org#Person'] })).toBe('individual');
+	});
+
+	it('classifies an untyped header (no rdf:type at all) as "individual"', () => {
+		expect(classifyConstructKind({ typeIris: [] })).toBe('individual');
+	});
+
+	it('classifies a skos:Concept as "concept" (move-concept STORY-651 precedent)', () => {
+		expect(classifyConstructKind({ typeIris: [SKOS.Concept] })).toBe('concept');
+	});
+
+	it('classifies an owl:Class as "class"', () => {
+		expect(classifyConstructKind({ typeIris: [OWL.Class] })).toBe('class');
+	});
+
+	it('classifies an owl:ObjectProperty as "property"', () => {
+		expect(classifyConstructKind({ typeIris: [OWL.ObjectProperty] })).toBe('property');
+	});
+
+	it('classifies an owl:DatatypeProperty as "property"', () => {
+		expect(classifyConstructKind({ typeIris: [OWL.DatatypeProperty] })).toBe('property');
+	});
+
+	it('classifies a sh:NodeShape as "shape"', () => {
+		expect(classifyConstructKind({ typeIris: [SH.NodeShape] })).toBe('shape');
+	});
+
+	it('classifies a skos:ConceptScheme as "conceptScheme"', () => {
+		expect(classifyConstructKind({ typeIris: [SKOS.ConceptScheme] })).toBe('conceptScheme');
+	});
+
+	it('classifies a skos:Collection as "collection"', () => {
+		expect(classifyConstructKind({ typeIris: [SKOS.Collection] })).toBe('collection');
+	});
+
+	it('classifies a skos:OrderedCollection as "collection" too', () => {
+		expect(classifyConstructKind({ typeIris: [SKOS.OrderedCollection] })).toBe('collection');
+	});
+
+	it('picks the most specific construct kind when several types are present, concept taking priority', () => {
+		expect(classifyConstructKind({ typeIris: [OWL.Class, SKOS.Concept] })).toBe('concept');
+	});
+});
+
+describe('resolveOwningClassIri (class-instances STORY-694)', () => {
+	const APP_CLASS = 'http://ex.org#Application';
+
+	it("resolves a property's owning class from its rdfs:domain triple", () => {
+		const outgoing = [triple({ predicateIri: RDFS.domain, object: APP_CLASS, objectType: 'uri' })];
+		expect(resolveOwningClassIri('property', outgoing)).toBe(APP_CLASS);
+	});
+
+	it("resolves a node shape's owning class from its sh:targetClass triple", () => {
+		const outgoing = [triple({ predicateIri: SH.targetClass, object: APP_CLASS, objectType: 'uri' })];
+		expect(resolveOwningClassIri('shape', outgoing)).toBe(APP_CLASS);
+	});
+
+	it('returns undefined for a property with no rdfs:domain (defensive, should not normally happen)', () => {
+		expect(resolveOwningClassIri('property', [])).toBeUndefined();
+	});
+
+	it('returns undefined for a shape with no sh:targetClass (defensive, should not normally happen)', () => {
+		expect(resolveOwningClassIri('shape', [])).toBeUndefined();
+	});
+
+	it('returns undefined for every other construct kind, even with matching triples present', () => {
+		const outgoing = [
+			triple({ predicateIri: RDFS.domain, object: APP_CLASS, objectType: 'uri' }),
+			triple({ predicateIri: SH.targetClass, object: APP_CLASS, objectType: 'uri' })
+		];
+		expect(resolveOwningClassIri('class', outgoing)).toBeUndefined();
+		expect(resolveOwningClassIri('individual', outgoing)).toBeUndefined();
+		expect(resolveOwningClassIri('concept', outgoing)).toBeUndefined();
 	});
 });

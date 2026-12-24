@@ -90,8 +90,9 @@
 	import type { AttributeFacets } from '#lib/services/shape-facets.js';
 	import type { ShapeExtras } from '#lib/services/shape-hints.js';
 	import { runLinkGates } from '#lib/services/gates/link.js';
+	import { resolveClassDisplay } from '#lib/services/class-display.js';
 	import { conceptStore } from '#lib/stores/concept-store.svelte.js';
-	import type { Concept } from '#lib/services/skos-concept.js';
+	import { COMMON_LANG_TAGS, type Concept } from '#lib/services/skos-concept.js';
 	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
 	import NamespaceFilter from '#lib/components/NamespaceFilter.svelte';
 	import ViewModeToggle from '#lib/components/ViewModeToggle.svelte';
@@ -125,6 +126,7 @@
 	import { filterListedNamespaces } from '#lib/utils/visibility.js';
 	import { isEdgeHidden, isExternalNodeHidden, buildExternalReferencingSources } from '#lib/utils/visibility.js';
 	import { classifyAddedElement } from '#lib/services/workspace-add.js';
+	import { resolveClassDeepLink } from '#lib/services/canvas-class-deep-link.js';
 	import { hasVocabularyNamespace } from '#lib/services/concept-badge.js';
 	import {
 		addIndividualToSchema,
@@ -244,6 +246,37 @@
 		if (!iri || !nodes.some((n) => n.id === iri)) return;
 		nodes = nodes.map((n) => ({ ...n, selected: n.id === iri }));
 		handleSearchSelect({ id: iri });
+	}
+
+	/** `/?class=<class IRI>` (linked from the Identities resource page's Edit action, class-instances
+	 *  STORY-693): opens that class's edit dialog through the exact click-to-edit path a normal node
+	 *  click already uses (`EntityNodeData.onEdit`, built per-node in `makeNodeData`) — joining it to the
+	 *  active Workspace first (`handleAddElementToWorkspace`, same write "Add Element" already uses) when
+	 *  it isn't a member yet, so the dialog opens without the user having to do that manually. The pure
+	 *  resolution (missing/invalid param, already-a-member) lives in `resolveClassDeepLink`;  an
+	 *  association class has no `onEdit` closure shaped like this (its own `editAssociationId` path isn't
+	 *  wired to this deep link) and is left as a future extension rather than guessed at here. Called
+	 *  once from `onMount`'s initial load, so it never retriggers on a later in-canvas interaction. */
+	async function openClassFromUrl() {
+		if (!lastFetchedSchema) return;
+		const target = resolveClassDeepLink(
+			page.url.searchParams.get('class'),
+			lastFetchedSchema.classes,
+			workspaceMembers
+		);
+		if (!target) return;
+		try {
+			if (!target.alreadyMember) await handleAddElementToWorkspace(target.iri);
+			const node = nodes.find((n) => n.id === target.iri);
+			if (node) {
+				nodes = nodes.map((n) => ({ ...n, selected: n.id === target.iri }));
+				handleSearchSelect({ id: target.iri });
+			}
+			const data = node?.data as EntityNodeData | undefined;
+			data?.onEdit?.();
+		} catch {
+			// An edit-dialog deep link failing to resolve must not block the rest of the canvas loading.
+		}
 	}
 
 	// -- Orientation grid origin (canvas-navigation Story 003) ---------------------------------------
@@ -571,6 +604,22 @@
 		applyNoteNodesAndEdges();
 	}
 
+	/** Toolbar's workspace-lang-select: writes the active Workspace's preferred language, then
+	 *  refreshes `workspaceStore` (so `activePreferredLanguage` picks up the new value) and rebuilds
+	 *  the canvas from `lastFetchedSchema` — same "recompute from already-fetched data" shape as
+	 *  `handleViewModeChange`/`switchActiveWorkspace` — so every already-rendered node's resolved
+	 *  name/description updates immediately, without a GraphDB re-fetch. */
+	async function handleWorkspacePreferredLanguageChange(lang: string) {
+		errorMessage = null;
+		try {
+			await sparqlConnector.updateWorkspacePreferredLanguage(activeWorkspaceIri, lang || null);
+			await workspaceStore.refresh();
+			if (lastFetchedSchema) buildAndApplyCanvasModel(lastFetchedSchema);
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to update preferred language';
+		}
+	}
+
 	// -- Raw triples view (STORY-011/012/013) ----------------------------------------------------
 
 	/** Opens the layout's Triples panel on a node (the canvas keeps per-node entry points). */
@@ -737,10 +786,14 @@
 	): EntityNodeData {
 		const isAssociationClass = lastAssociationClassIris.has(classIriValue);
 		const isAuthoritativeEntity = lastAuthoritativeEntityIris.has(classIriValue);
+		const definedByConceptIri = lastClassConcepts.get(classIriValue);
+		const linkedConcept = definedByConceptIri ? (formConceptsByIri.get(definedByConceptIri) ?? null) : null;
+		const resolvedDisplay = resolveClassDisplay({ label: name, comment: description }, linkedConcept, activePreferredLanguage);
 		return {
 			classIri: classIriValue,
-			name,
+			name: resolvedDisplay.displayName,
 			description,
+			conceptDescription: resolvedDisplay.conceptDescription ?? undefined,
 			color,
 			namespaceColor: namespaceColorFor(namespaceBaseIri),
 			attributes,
@@ -749,7 +802,7 @@
 			members,
 			isAssociationClass,
 			isAuthoritativeEntity,
-			definedByConcept: lastClassConcepts.get(classIriValue),
+			definedByConcept: definedByConceptIri,
 			onEdit: () => {
 				if (isAssociationClass) {
 					editAssociationId = classIriValue;
@@ -1887,6 +1940,26 @@
 	let lastClassConcepts = $state<Map<string, string>>(new Map());
 	/** The core vocabulary's concepts for the entity forms; empty when there is no vocabulary. */
 	let formConcepts = $state<Concept[]>([]);
+	/** `formConcepts` by IRI (vocabulary-integration STORY-701), for resolving a linked class's display
+	 *  text in `makeNodeData` without a linear scan per node. */
+	const formConceptsByIri = $derived(new Map(formConcepts.map((c) => [c.iri, c])));
+	/** The active Workspace's preferred language (STORY-698), `undefined` when unset — the language
+	 *  `resolveClassDisplay` resolves a linked class's name/definition against. */
+	const activePreferredLanguage = $derived(
+		workspaceStore.workspaces.find((ws) => ws.iri === activeWorkspaceIri)?.preferredLanguage ?? undefined
+	);
+
+	/** Options for the toolbar's `workspace-lang-select`: `COMMON_LANG_TAGS`, plus the Workspace's
+	 *  current tag when it's an uncommon one not already in that list — otherwise picking it back up
+	 *  via "— none —" then the actual tag would be the only way to see it selected again. A `<select>`
+	 *  (not a text input + `<datalist>`) always lists every option regardless of the current value,
+	 *  avoiding the native browser quirk where a prefilled input's suggestion popup filters down to
+	 *  only the options matching what's already typed. */
+	const workspaceLangOptions = $derived(
+		activePreferredLanguage && !(COMMON_LANG_TAGS as readonly string[]).includes(activePreferredLanguage)
+			? [activePreferredLanguage, ...COMMON_LANG_TAGS]
+			: COMMON_LANG_TAGS
+	);
 
 	/** Link findings about the class being edited (STORY-327); none while there is no vocabulary. */
 	const editEntityGateFindings = $derived(
@@ -3220,6 +3293,9 @@
 			);
 			individualRelationsReady = true; // the effect above fetches the members' relations
 			void conceptSchemeStore.refresh().catch(() => {});
+			// vocabulary-integration STORY-700: load concepts unconditionally, not only while an Add/Edit
+			// Entity dialog is open — the canvas needs them to resolve a linked class's display text.
+			void loadFormConcepts();
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to load schema from GraphDB';
 		} finally {
@@ -3445,7 +3521,10 @@
 		workbenchActions.registerSetViewMode(handleViewModeChange);
 		workbenchActions.registerSetActiveWorkspace((iri) => void handleActiveWorkspaceChange(iri));
 		workbenchActions.registerSetActiveNamespace(handleActiveNamespaceChange);
-		void loadSchemaFromGraphDB({ force: false }).then(focusFromUrl);
+		void loadSchemaFromGraphDB({ force: false }).then(() => {
+			focusFromUrl();
+			void openClassFromUrl();
+		});
 		return () => triplesPanel.registerOnSaved(null);
 	});
 
@@ -3577,6 +3656,21 @@
 				>
 					{#each workspaceStore.workspaces as ws (ws.iri)}
 						<option value={ws.iri}>{ws.label}</option>
+					{/each}
+				</select>
+			{/if}
+			{#if workspaceStore.workspaces.length > 0}
+				<select
+					id="workspace-lang-select"
+					class="workspace-lang-select"
+					aria-label="Workspace preferred language"
+					title="Preferred language — resolves a concept-linked class's displayed name and definition on the canvas"
+					value={activePreferredLanguage ?? ''}
+					onchange={(e) => void handleWorkspacePreferredLanguageChange(e.currentTarget.value)}
+				>
+					<option value="">— none —</option>
+					{#each workspaceLangOptions as code (code)}
+						<option value={code}>{code}</option>
 					{/each}
 				</select>
 			{/if}
@@ -4319,7 +4413,8 @@
 	}
 
 	.namespace-select,
-	.workspace-select {
+	.workspace-select,
+	.workspace-lang-select {
 		padding: 0.3rem 0.5rem;
 		border-radius: 6px;
 		border: 1px solid var(--color-border);

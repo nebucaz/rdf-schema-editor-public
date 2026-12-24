@@ -25,11 +25,25 @@
 		onReorder: (iri: string, members: string[]) => Promise<void>;
 		onDelete: (iri: string, force: boolean) => Promise<{ deleted: boolean; members: string[] }>;
 		onCreateEnumeration: (collectionIri: string, namespaceBaseIri: string) => Promise<string>;
+		/** The collection to open selected, when the tab is reached from a link to one (class-instances
+		 *  STORY-692's `/vocabulary?tab=collections&collection=<iri>`, same one-shot-on-mount pattern as
+		 *  `VocabularySchemesTab`'s `initialSelectedIri`). */
+		initialSelectedIri?: string | null;
 	}
 
-	let { collections, concepts, namespaces, listState, onStateChange, onCreate, ...panel }: Props = $props();
+	let {
+		collections,
+		concepts,
+		namespaces,
+		listState,
+		onStateChange,
+		onCreate,
+		initialSelectedIri = null,
+		...panel
+	}: Props = $props();
 
-	let selectedIri = $state<string | null>(null);
+	/* svelte-ignore state_referenced_locally */
+	let selectedIri = $state<string | null>(initialSelectedIri);
 	let adding = $state(false);
 	let newLabel = $state('');
 	let newOrdered = $state(false);

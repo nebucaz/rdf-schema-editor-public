@@ -8,7 +8,15 @@
 	 */
 	import type { FetchedClass, FetchedNamespace } from '#lib/services/sparql-connector.js';
 	import { untrack } from 'svelte';
-	import { UNCLASSIFIED_FACET, CONCEPT_FACET } from '#lib/utils/identity-search-url.js';
+	import {
+		UNCLASSIFIED_FACET,
+		CONCEPT_FACET,
+		CLASS_FACET,
+		PROPERTY_FACET,
+		NODE_SHAPE_FACET,
+		CONCEPT_SCHEME_FACET,
+		COLLECTION_FACET
+	} from '#lib/utils/identity-search-url.js';
 
 	export interface IdentityFacetValues {
 		query: string;
@@ -23,11 +31,27 @@
 		classes: FetchedClass[];
 		namespaces: FetchedNamespace[];
 		isLoading?: boolean;
+		/** class-instances STORY-688/691: shows the five schema/vocabulary construct facet options
+		 *  (Class/Property/Shape/Concept Scheme/Collection) when on. Off by default, so an untouched
+		 *  toolbar renders exactly as it did before this toggle existed. */
+		showSchemaConstructs?: boolean;
 		onSearch: (values: IdentityFacetValues) => void;
 		onClear: () => void;
+		/** class-instances STORY-688: fires when the checkbox is toggled, so the parent can persist the
+		 *  choice (STORY-687's store) and update the `showSchemaConstructs` prop it passes back down. */
+		onToggleSchemaConstructs?: (show: boolean) => void;
 	}
 
-	let { values, classes, namespaces, isLoading = false, onSearch, onClear }: Props = $props();
+	let {
+		values,
+		classes,
+		namespaces,
+		isLoading = false,
+		showSchemaConstructs = false,
+		onSearch,
+		onClear,
+		onToggleSchemaConstructs = () => {}
+	}: Props = $props();
 
 	let query = $state(values.query);
 	let classIri = $state(values.classIri ?? '');
@@ -124,6 +148,27 @@
 		onClear();
 	}
 
+	const SCHEMA_CONSTRUCT_FACETS: readonly string[] = [
+		CLASS_FACET,
+		PROPERTY_FACET,
+		NODE_SHAPE_FACET,
+		CONCEPT_SCHEME_FACET,
+		COLLECTION_FACET
+	];
+
+	/** class-instances STORY-688: turning the toggle off also drops a now-hidden construct-kind facet
+	 *  back to "Any class" (Confirmed Decision #2's gating applies to the selection too, not just the
+	 *  dropdown's option list) — mirrors `handleNamespaceChange`'s own "clear a filter that's about to
+	 *  stop applying" shape. The query text is untouched either way. */
+	function handleToggleSchemaConstructs(event: Event) {
+		const checked = (event.currentTarget as HTMLInputElement).checked;
+		onToggleSchemaConstructs(checked);
+		if (!checked && SCHEMA_CONSTRUCT_FACETS.includes(classIri)) {
+			classIri = '';
+		}
+		if (!isLoading) onSearch(currentValues());
+	}
+
 	const hasAnyFilter = $derived(
 		Boolean(query || classIri || namespaceBaseIri || syncSource || syncStatus)
 	);
@@ -152,7 +197,14 @@
 		>
 			<option value="">Any class</option>
 			<option value={UNCLASSIFIED_FACET}>Unclassified (no class)</option>
-			<option value={CONCEPT_FACET}>Concept</option>
+			<option value={CONCEPT_FACET}>Concept (skos:Concept)</option>
+			{#if showSchemaConstructs}
+				<option value={CLASS_FACET}>Class (owl:Class)</option>
+				<option value={PROPERTY_FACET}>Property (owl:ObjectProperty / owl:DatatypeProperty)</option>
+				<option value={NODE_SHAPE_FACET}>Shape (sh:NodeShape)</option>
+				<option value={CONCEPT_SCHEME_FACET}>Concept Scheme (skos:ConceptScheme)</option>
+				<option value={COLLECTION_FACET}>Collection (skos:Collection)</option>
+			{/if}
 			{#each sortedClasses as c (c.iri)}
 				<option value={c.iri}>{classOptionLabel(c)}</option>
 			{/each}
@@ -195,6 +247,16 @@
 				Clear
 			</button>
 		{/if}
+
+		<label class="schema-constructs-toggle">
+			<input
+				type="checkbox"
+				checked={showSchemaConstructs}
+				disabled={isLoading}
+				onchange={handleToggleSchemaConstructs}
+			/>
+			Show classes, properties, shapes, concept schemes &amp; collections
+		</label>
 	</div>
 </form>
 
@@ -290,5 +352,15 @@
 	.clear-btn:disabled {
 		opacity: 0.6;
 		cursor: not-allowed;
+	}
+
+	.schema-constructs-toggle {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.85rem;
+		color: var(--color-text-muted);
+		cursor: pointer;
+		white-space: nowrap;
 	}
 </style>

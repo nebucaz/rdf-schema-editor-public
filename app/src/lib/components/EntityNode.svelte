@@ -78,6 +78,10 @@
 		isAuthoritativeEntity: boolean;
 		/** IRI of the vocabulary concept that defines this class (STORY-325), when linked. */
 		definedByConcept?: string;
+		/** The linked concept's `skos:definition`, resolved for the Workspace's preferred language
+		 *  (vocabulary-integration STORY-701). Absent when unlinked or no definition in any language.
+		 *  Shown alongside, never instead of, the class's own (unchanged) `description`. */
+		conceptDescription?: string;
 		onEdit: () => void;
 		onDelete: () => void;
 		onAddAttribute: () => void;
@@ -223,6 +227,9 @@
 	</div>
 	{#if showDescriptions && data.description}
 		<p class="description">{data.description}</p>
+	{/if}
+	{#if showDescriptions && data.conceptDescription}
+		<p class="concept-description">{data.conceptDescription}</p>
 	{/if}
 	<ul class="attributes">
 		{#each ownAttributes as attribute (attribute.iri)}
@@ -396,6 +403,14 @@
 		padding: 6px 10px 0;
 		color: var(--color-text-muted);
 		font-size: 11px;
+	}
+
+	.concept-description {
+		margin: 0;
+		padding: 4px 10px 0;
+		color: var(--color-text-muted);
+		font-size: 11px;
+		font-style: italic;
 	}
 
 	.attributes {
