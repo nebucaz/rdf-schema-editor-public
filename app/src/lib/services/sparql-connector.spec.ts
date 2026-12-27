@@ -10019,6 +10019,66 @@ describe('SparqlConnector — fetchResourcePage (STORY-116)', () => {
 		expect(page.outgoing[0].predicateDisplayAsChips).toBe(true);
 	});
 
+	it('surfaces xml:lang on a language-tagged literal object (STORY-703)', async () => {
+		const comment = propertyIri(personClass, 'comment');
+		const { fn } = mockResourcePageFetch({
+			outgoing: [
+				{
+					p: { type: 'uri', value: comment },
+					o: { type: 'literal', value: 'Hello', 'xml:lang': 'en' }
+				}
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.fetchResourcePage(alice);
+
+		expect(page.outgoing[0].lang).toBe('en');
+	});
+
+	it('leaves lang undefined for a plain literal with no xml:lang (STORY-703)', async () => {
+		const comment = propertyIri(personClass, 'comment');
+		const { fn } = mockResourcePageFetch({
+			outgoing: [{ p: { type: 'uri', value: comment }, o: { type: 'literal', value: 'Hello' } }]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.fetchResourcePage(alice);
+
+		expect(page.outgoing[0].lang).toBeUndefined();
+	});
+
+	it('leaves lang undefined for a URI object, even if xml:lang somehow binds (STORY-703)', async () => {
+		const { fn } = mockResourcePageFetch({
+			outgoing: [{ p: { type: 'uri', value: knows }, o: { type: 'uri', value: bob, 'xml:lang': 'en' } }]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.fetchResourcePage(alice);
+
+		expect(page.outgoing[0].lang).toBeUndefined();
+	});
+
+	it('distinguishes two differently-tagged literal values on the same predicate, not deduped (STORY-703)', async () => {
+		const comment = propertyIri(personClass, 'comment');
+		const { fn } = mockResourcePageFetch({
+			outgoing: [
+				{ p: { type: 'uri', value: comment }, o: { type: 'literal', value: 'Hello', 'xml:lang': 'en' } },
+				{ p: { type: 'uri', value: comment }, o: { type: 'literal', value: 'Hallo', 'xml:lang': 'de' } }
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const page = await connector.fetchResourcePage(alice);
+
+		expect(page.outgoing).toHaveLength(2);
+		expect(page.outgoing.map((t) => t.lang)).toEqual(['en', 'de']);
+	});
+
 	it('incoming-only: every ?s ?p <iri> triple ("what links here"), subject + predicate labels resolved', async () => {
 		const { fn } = mockResourcePageFetch({
 			incoming: [

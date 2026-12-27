@@ -410,18 +410,23 @@
 					<p class="muted">No properties.</p>
 				{:else}
 					<ul class="property-list">
-						{#each propertyRows as row (row.predicateIri + '|' + row.values.join('|'))}
+						{#each propertyRows as row (row.predicateIri + '|' + row.values.map((v) => `${v.text}@${v.lang ?? ''}`).join('|'))}
 							<li class="property-row">
 								<span class="property-label" title={row.predicateIri}>{displayLabel(row.predicateLabel)}</span>
 								<span class="property-value">
 									{#if row.displayAsChips}
 										<span class="chip-list">
-											{#each row.values as value (value)}
-												<span class="chip">{value}</span>
+											{#each row.values as value (`${value.text}@${value.lang ?? ''}`)}
+												<span class="chip"
+													>{value.text}{#if value.lang}<span class="lang-tag">{value.lang.toUpperCase()}</span>{/if}</span
+												>
 											{/each}
 										</span>
 									{:else}
-										{row.values.join(', ')}
+										{row.values.map((v) => v.text).join(', ')}
+										{#if row.values.length === 1 && row.values[0].lang}
+											<span class="lang-tag">{row.values[0].lang.toUpperCase()}</span>
+										{/if}
 									{/if}
 								</span>
 							</li>
@@ -921,12 +926,29 @@
 	.chip {
 		display: inline-flex;
 		align-items: center;
+		gap: 0.35rem;
 		padding: 0.15rem 0.6rem;
 		border-radius: 999px;
 		background: var(--color-bg);
 		border: 1px solid var(--color-border);
 		font-size: 0.85rem;
 		color: var(--color-text);
+	}
+
+	.lang-tag {
+		display: inline-flex;
+		align-items: center;
+		margin-left: 0.35rem;
+		padding: 0.05rem 0.35rem;
+		border-radius: 999px;
+		background: var(--color-hover);
+		font-size: 0.7rem;
+		font-weight: 500;
+		color: var(--color-text-muted);
+	}
+
+	.chip .lang-tag {
+		margin-left: 0;
 	}
 
 	.value-cell {

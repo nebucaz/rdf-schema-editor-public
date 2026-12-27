@@ -141,15 +141,27 @@ export function splitOutgoingTriples(outgoing: ResourcePageTriple[]): SplitOutgo
 	};
 }
 
+/** One formatted value within a `PropertyRow` — `text` is already display-formatted
+ *  (`formatLiteralValue` applied); `lang` is the source triple's `xml:lang`, carried straight
+ *  through for the render layer to show a language chip next to it. */
+export interface PropertyRowValue {
+	text: string;
+	lang?: string;
+}
+
 /** One Properties-section display row — either a single triple's value, or (when the predicate is
  *  marker-gated, see below) every value from a repeated predicate merged into one row. */
 export interface PropertyRow {
 	predicateIri: string;
 	predicateLabel: string;
-	/** Already display-formatted (`formatLiteralValue` applied) — one entry unless grouped. */
-	values: string[];
+	/** One entry unless grouped. */
+	values: PropertyRowValue[];
 	/** `true` when `values.length` may be >1 and should render as a chip per value rather than
-	 *  comma-joined text. */
+	 *  comma-joined text. Also forced `true` for a grouped row where any accumulated value carries a
+	 *  `lang` tag, even when only `groupOnOneLine` (not `displayAsChips`) was asserted on the
+	 *  predicate — a comma-joined string has nowhere to attach a language chip, so it becomes a pill
+	 *  list instead. Once forced on by a tagged value, a later untagged value in the same row does not
+	 *  turn it back off. */
 	displayAsChips: boolean;
 }
 
@@ -159,19 +171,23 @@ export interface PropertyRow {
  *  repeating on this individual. A predicate with neither marker set keeps today's one-row-per-triple
  *  behavior even if it has several triples; only a marked predicate's triples are merged, in
  *  encounter order, into a single row with all its values. `displayAsChips` alone (without
- *  `groupOnOneLine`) still merges — chips only make sense grouped. */
+ *  `groupOnOneLine`) still merges — chips only make sense grouped. A grouped row additionally switches
+ *  to the chip layout, regardless of its markers, as soon as any of its values carries a language tag
+ *  (`PropertyRow.displayAsChips`'s own doc comment). */
 export function buildPropertyRows(literalTriples: ResourcePageTriple[]): PropertyRow[] {
 	const rows: PropertyRow[] = [];
 	const groupedRowIndex = new Map<string, number>();
 
 	for (const t of literalTriples) {
-		const value = formatLiteralValue(t.object, t.objectDatatype);
+		const value: PropertyRowValue = { text: formatLiteralValue(t.object, t.objectDatatype), lang: t.lang };
 		const grouped = t.predicateGroupOnOneLine === true || t.predicateDisplayAsChips === true;
 
 		if (grouped) {
 			const existingIndex = groupedRowIndex.get(t.predicateIri);
 			if (existingIndex !== undefined) {
-				rows[existingIndex].values.push(value);
+				const row = rows[existingIndex];
+				row.values.push(value);
+				if (t.lang !== undefined) row.displayAsChips = true;
 				continue;
 			}
 			groupedRowIndex.set(t.predicateIri, rows.length);
@@ -179,7 +195,7 @@ export function buildPropertyRows(literalTriples: ResourcePageTriple[]): Propert
 				predicateIri: t.predicateIri,
 				predicateLabel: t.predicateLabel,
 				values: [value],
-				displayAsChips: t.predicateDisplayAsChips === true
+				displayAsChips: t.predicateDisplayAsChips === true || t.lang !== undefined
 			});
 			continue;
 		}

@@ -261,3 +261,123 @@ describe('IdentityResourcePage — clickable rdf:type badges (class-instances ST
 		expect(badge.textContent?.trim()).toBe('Person');
 	});
 });
+
+describe('IdentityResourcePage — language chips on the Properties card (STORY-705)', () => {
+	it('ungrouped single value: shows the text plus a language chip when lang is set', async () => {
+		mocks.connector.fetchResourcePage.mockResolvedValue(
+			headerOnly(PERSON_IRI, PERSON_CLASS, 'Alice', [
+				{
+					predicateIri: 'urn:core#comment',
+					predicateLabel: 'comment',
+					object: 'Hello',
+					objectType: 'literal',
+					lang: 'en'
+				}
+			])
+		);
+
+		render(IdentityResourcePage, { props: { iri: PERSON_IRI, onNavigate: () => {} } });
+
+		await screen.findByText('Hello');
+		expect(screen.getByText('EN')).toBeTruthy();
+	});
+
+	it('ungrouped single value with no lang: shows no language chip', async () => {
+		mocks.connector.fetchResourcePage.mockResolvedValue(
+			headerOnly(PERSON_IRI, PERSON_CLASS, 'Alice', [
+				{ predicateIri: 'urn:core#comment', predicateLabel: 'comment', object: 'Hello', objectType: 'literal' }
+			])
+		);
+
+		render(IdentityResourcePage, { props: { iri: PERSON_IRI, onNavigate: () => {} } });
+
+		await screen.findByText('Hello');
+		expect(screen.queryByText('EN')).toBeNull();
+	});
+
+	it('grouped chip-per-value path: each chip shows its own value and language tag', async () => {
+		mocks.connector.fetchResourcePage.mockResolvedValue(
+			headerOnly(PERSON_IRI, PERSON_CLASS, 'Alice', [
+				{
+					predicateIri: 'urn:core#comment',
+					predicateLabel: 'comment',
+					object: 'Hello',
+					objectType: 'literal',
+					lang: 'en',
+					predicateDisplayAsChips: true
+				},
+				{
+					predicateIri: 'urn:core#comment',
+					predicateLabel: 'comment',
+					object: 'Hallo',
+					objectType: 'literal',
+					lang: 'de',
+					predicateDisplayAsChips: true
+				}
+			])
+		);
+
+		render(IdentityResourcePage, { props: { iri: PERSON_IRI, onNavigate: () => {} } });
+
+		await screen.findByText('Hello');
+		expect(screen.getByText('Hallo')).toBeTruthy();
+		expect(screen.getByText('EN')).toBeTruthy();
+		expect(screen.getByText('DE')).toBeTruthy();
+	});
+
+	it('groupOnOneLine-only predicate with mixed languages switches to pills instead of comma-joined text', async () => {
+		mocks.connector.fetchResourcePage.mockResolvedValue(
+			headerOnly(PERSON_IRI, PERSON_CLASS, 'Alice', [
+				{
+					predicateIri: 'urn:core#comment',
+					predicateLabel: 'comment',
+					object: 'Hello',
+					objectType: 'literal',
+					lang: 'en',
+					predicateGroupOnOneLine: true
+				},
+				{
+					predicateIri: 'urn:core#comment',
+					predicateLabel: 'comment',
+					object: 'Hallo',
+					objectType: 'literal',
+					lang: 'de',
+					predicateGroupOnOneLine: true
+				}
+			])
+		);
+
+		render(IdentityResourcePage, { props: { iri: PERSON_IRI, onNavigate: () => {} } });
+
+		await screen.findByText('Hello');
+		expect(screen.queryByText('Hello, Hallo')).toBeNull();
+		expect(screen.getByText('Hallo')).toBeTruthy();
+		expect(screen.getByText('EN')).toBeTruthy();
+		expect(screen.getByText('DE')).toBeTruthy();
+	});
+
+	it('groupOnOneLine-only predicate with no language tags keeps comma-joined text, unchanged', async () => {
+		mocks.connector.fetchResourcePage.mockResolvedValue(
+			headerOnly(PERSON_IRI, PERSON_CLASS, 'Alice', [
+				{
+					predicateIri: 'urn:core#tags',
+					predicateLabel: 'tags',
+					object: 'go',
+					objectType: 'literal',
+					predicateGroupOnOneLine: true
+				},
+				{
+					predicateIri: 'urn:core#tags',
+					predicateLabel: 'tags',
+					object: 'postgresql',
+					objectType: 'literal',
+					predicateGroupOnOneLine: true
+				}
+			])
+		);
+
+		render(IdentityResourcePage, { props: { iri: PERSON_IRI, onNavigate: () => {} } });
+
+		expect(await screen.findByText('go, postgresql')).toBeTruthy();
+	});
+});

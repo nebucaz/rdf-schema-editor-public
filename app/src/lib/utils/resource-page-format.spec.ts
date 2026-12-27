@@ -125,8 +125,13 @@ describe('buildPropertyRows', () => {
 			triple({ predicateIri: 'http://ex.org#tags', object: 'postgresql' })
 		];
 		expect(buildPropertyRows(triples)).toEqual([
-			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: ['go'], displayAsChips: false },
-			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: ['postgresql'], displayAsChips: false }
+			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: [{ text: 'go' }], displayAsChips: false },
+			{
+				predicateIri: 'http://ex.org#tags',
+				predicateLabel: 'prop',
+				values: [{ text: 'postgresql' }],
+				displayAsChips: false
+			}
 		]);
 	});
 
@@ -139,7 +144,7 @@ describe('buildPropertyRows', () => {
 			{
 				predicateIri: 'http://ex.org#tags',
 				predicateLabel: 'prop',
-				values: ['go', 'postgresql'],
+				values: [{ text: 'go' }, { text: 'postgresql' }],
 				displayAsChips: false
 			}
 		]);
@@ -154,7 +159,7 @@ describe('buildPropertyRows', () => {
 			{
 				predicateIri: 'http://ex.org#tags',
 				predicateLabel: 'prop',
-				values: ['go', 'postgresql'],
+				values: [{ text: 'go' }, { text: 'postgresql' }],
 				displayAsChips: true
 			}
 		]);
@@ -166,8 +171,78 @@ describe('buildPropertyRows', () => {
 			triple({ predicateIri: 'http://ex.org#owner', object: 'alice' })
 		];
 		expect(buildPropertyRows(triples)).toEqual([
-			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: ['go'], displayAsChips: false },
-			{ predicateIri: 'http://ex.org#owner', predicateLabel: 'prop', values: ['alice'], displayAsChips: false }
+			{ predicateIri: 'http://ex.org#tags', predicateLabel: 'prop', values: [{ text: 'go' }], displayAsChips: false },
+			{ predicateIri: 'http://ex.org#owner', predicateLabel: 'prop', values: [{ text: 'alice' }], displayAsChips: false }
+		]);
+	});
+
+	it('carries an ungrouped triple\'s lang through to its single value (STORY-704)', () => {
+		const triples = [triple({ predicateIri: 'http://ex.org#comment', object: 'Hello', lang: 'en' })];
+		expect(buildPropertyRows(triples)).toEqual([
+			{
+				predicateIri: 'http://ex.org#comment',
+				predicateLabel: 'prop',
+				values: [{ text: 'Hello', lang: 'en' }],
+				displayAsChips: false
+			}
+		]);
+	});
+
+	it('carries each value\'s lang through a displayAsChips-marked grouped row (STORY-704)', () => {
+		const triples = [
+			triple({ predicateIri: 'http://ex.org#comment', object: 'Hello', lang: 'en', predicateDisplayAsChips: true }),
+			triple({ predicateIri: 'http://ex.org#comment', object: 'Hallo', lang: 'de', predicateDisplayAsChips: true })
+		];
+		expect(buildPropertyRows(triples)).toEqual([
+			{
+				predicateIri: 'http://ex.org#comment',
+				predicateLabel: 'prop',
+				values: [
+					{ text: 'Hello', lang: 'en' },
+					{ text: 'Hallo', lang: 'de' }
+				],
+				displayAsChips: true
+			}
+		]);
+	});
+
+	it('forces displayAsChips true for a groupOnOneLine-only row once any value carries a lang tag (STORY-704)', () => {
+		const triples = [
+			triple({ predicateIri: 'http://ex.org#comment', object: 'Hello', lang: 'en', predicateGroupOnOneLine: true }),
+			triple({ predicateIri: 'http://ex.org#comment', object: 'Hallo', lang: 'de', predicateGroupOnOneLine: true })
+		];
+		expect(buildPropertyRows(triples)).toEqual([
+			{
+				predicateIri: 'http://ex.org#comment',
+				predicateLabel: 'prop',
+				values: [
+					{ text: 'Hello', lang: 'en' },
+					{ text: 'Hallo', lang: 'de' }
+				],
+				displayAsChips: true
+			}
+		]);
+	});
+
+	it('keeps displayAsChips false for a groupOnOneLine-only row when no value carries a lang tag (STORY-704)', () => {
+		const triples = [
+			triple({ predicateIri: 'http://ex.org#tags', object: 'go', predicateGroupOnOneLine: true }),
+			triple({ predicateIri: 'http://ex.org#tags', object: 'postgresql', predicateGroupOnOneLine: true })
+		];
+		expect(buildPropertyRows(triples)[0].displayAsChips).toBe(false);
+	});
+
+	it('forces displayAsChips true for a groupOnOneLine-only row with a mix of tagged and untagged values (STORY-704)', () => {
+		const triples = [
+			triple({ predicateIri: 'http://ex.org#comment', object: 'Hello', lang: 'en', predicateGroupOnOneLine: true }),
+			triple({ predicateIri: 'http://ex.org#comment', object: 'plain', predicateGroupOnOneLine: true })
+		];
+		const rows = buildPropertyRows(triples);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].displayAsChips).toBe(true);
+		expect(rows[0].values).toEqual([
+			{ text: 'Hello', lang: 'en' },
+			{ text: 'plain' }
 		]);
 	});
 });

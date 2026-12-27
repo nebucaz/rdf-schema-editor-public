@@ -691,6 +691,10 @@ export interface ResourcePageTriple {
 	 *  `utils/iri.ts`) — same grouping effect as `predicateGroupOnOneLine`, but each merged value
 	 *  renders as its own chip instead of comma-joined text. */
 	predicateDisplayAsChips?: boolean;
+	/** The literal object's `xml:lang`, per the SPARQL 1.1 JSON results spec — only ever set when
+	 *  `objectType === 'literal'` and the literal carries a language tag; `undefined` for a URI
+	 *  object or an untagged literal (mirrors `FactObject`'s identical `lang` read, `:8419`). */
+	lang?: string;
 }
 
 /** One incoming `?s ?p <iri>` triple (STORY-116) — `fetchResourcePage`'s "what links here" half. */
@@ -10063,7 +10067,8 @@ export class SparqlConnector {
 			objectDatatype: b.o.type === 'uri' ? undefined : b.o.datatype,
 			objectLabel: b.o.type === 'uri' ? b.oLabel?.value : undefined,
 			predicateGroupOnOneLine: b.pGroupOnOneLine?.value === 'true',
-			predicateDisplayAsChips: b.pDisplayAsChips?.value === 'true'
+			predicateDisplayAsChips: b.pDisplayAsChips?.value === 'true',
+			lang: b.o.type === 'uri' ? undefined : b.o['xml:lang']
 		}));
 
 		const incoming: ResourcePageIncomingTriple[] = incomingResults.results.bindings.map((b) => ({
