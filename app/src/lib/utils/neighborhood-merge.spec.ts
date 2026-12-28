@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { mergeNeighborhood } from './neighborhood-merge';
 import type { NeighborhoodGraph } from '#lib/services/sparql-connector.js';
 
-const nodeA = { iri: 'urn:a', label: 'A', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns' };
-const nodeB = { iri: 'urn:b', label: 'B', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns' };
-const nodeC = { iri: 'urn:c', label: 'C', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns' };
+const nodeA = { iri: 'urn:a', label: 'A', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns', kind: 'individual' as const };
+const nodeB = { iri: 'urn:b', label: 'B', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns', kind: 'individual' as const };
+const nodeC = { iri: 'urn:c', label: 'C', classIri: 'urn:Class', namespaceBaseIri: 'urn:ns', kind: 'individual' as const };
 
-const linkAB = { source: 'urn:a', target: 'urn:b', predicateIri: 'urn:p', predicateLabel: 'p' };
-const linkBC = { source: 'urn:b', target: 'urn:c', predicateIri: 'urn:p', predicateLabel: 'p' };
+const linkAB = { source: 'urn:a', target: 'urn:b', predicateIri: 'urn:p', predicateLabel: 'p', isStructural: false };
+const linkBC = { source: 'urn:b', target: 'urn:c', predicateIri: 'urn:p', predicateLabel: 'p', isStructural: false };
 
 describe('mergeNeighborhood', () => {
 	it('appends new nodes and links from an empty existing graph', () => {

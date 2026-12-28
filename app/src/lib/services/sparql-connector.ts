@@ -61,6 +61,7 @@ import {
 } from './skos-collection';
 import { classifyAgent, utcTimestamp, validateSchemeMetadata, type SchemeMetadata } from './scheme-metadata';
 import { isSafeSparqlIri, assertSafeSparqlIri, escapeSparqlString } from '../utils/sparql-safe';
+import { classifyConstructKind, type ConstructKind } from '../utils/resource-page-format';
 import { severityConstraint, severityFromIri, severityUpdate, type ShapeSeverity } from './shape-severity';
 import { extrasFromRows, type ShapeExtras } from './shape-hints';
 import { allowedValuesFromRows, facetConstraints, facetUpdate, nodeKindFromIri, type AttributeFacets } from './shape-facets';
@@ -715,8 +716,10 @@ export interface ResourcePage {
 	incoming: ResourcePageIncomingTriple[];
 }
 
-/** One node in a `fetchIdentityNeighborhood` result (STORY-117) — always a real individual, never a
- *  class/property/shape (see the method's own doc comment for the join that guarantees this). */
+/** One node in a `fetchIdentityNeighborhood` result (STORY-117). By default (no structural edges in
+ *  the caller's data, or the caller ignores `kind`) always a real individual, never a
+ *  class/property/shape — but show-links STORY-001 lets a class/property/shape/concept/scheme/
+ *  collection reached via a structural edge come back too, tagged via `kind`. */
 export interface NeighborhoodNode {
 	iri: string;
 	label: string;
@@ -727,15 +730,24 @@ export interface NeighborhoodNode {
 	 *  graph). Lets a caller color a neighborhood node by its own namespace's default color rather
 	 *  than only its class's. */
 	namespaceBaseIri: string;
+	/** show-links STORY-001: the node's own construct kind, classified from `classIri` the same way
+	 *  `classifyConstructKind` classifies a `ResourceHeaderInfo` — `'individual'` for a real
+	 *  individual (the only kind STORY-117 ever returned), one of the other `ConstructKind` values
+	 *  for a class/property/shape/concept/scheme/collection reached via a structural edge. */
+	kind: ConstructKind;
 }
 
-/** One edge in a `fetchIdentityNeighborhood` result (STORY-117) — never a structural/ontology
- *  predicate (`rdf:type`, `rdfs:subClassOf`, `skos:broader`/`inScheme`/`topConceptOf`). */
+/** One edge in a `fetchIdentityNeighborhood` result (STORY-117). show-links STORY-001 relaxed the
+ *  query to no longer drop a structural/ontology predicate (`rdf:type`, `rdfs:subClassOf`,
+ *  `skos:broader`/`inScheme`/`topConceptOf`) — `isStructural` tags which ones they are instead, so a
+ *  caller can filter them back out. */
 export interface NeighborhoodLink {
 	source: string;
 	target: string;
 	predicateIri: string;
 	predicateLabel: string;
+	/** `true` when `predicateIri` is one of `NEIGHBORHOOD_STRUCTURAL_PREDICATES`. */
+	isStructural: boolean;
 }
 
 /** `fetchIdentityNeighborhood`'s return shape (STORY-117) — a small, mergeable node/link delta; the
@@ -10181,11 +10193,11 @@ export class SparqlConnector {
 		await this.executeUpdate(`${PREFIXES} DELETE WHERE { GRAPH ?g { ?s ?p <${iri}> } }`);
 	}
 
-	/** Structural/ontology predicates excluded from `fetchIdentityNeighborhood` edges (STORY-117) —
-	 *  the same starting exclusion set `semantic-crm`'s `fetchLinkedEntities` uses. SKOS has no
-	 *  existing constant in this file (unlike `RDF`/`RDFS`, imported from `./turtle`), so its two
-	 *  relevant IRIs are spelled out directly here rather than adding a SKOS namespace object for two
-	 *  call sites. */
+	/** Structural/ontology predicates (STORY-117) — the same starting exclusion set `semantic-crm`'s
+	 *  `fetchLinkedEntities` uses. SKOS has no existing constant in this file (unlike `RDF`/`RDFS`,
+	 *  imported from `./turtle`), so its two relevant IRIs are spelled out directly here rather than
+	 *  adding a SKOS namespace object for two call sites. show-links STORY-001: no longer excludes
+	 *  these edges from the query — tags `NeighborhoodLink.isStructural` with it instead. */
 	private static readonly NEIGHBORHOOD_STRUCTURAL_PREDICATES = [
 		RDF.type,
 		RDFS.subClassOf,
@@ -10193,6 +10205,13 @@ export class SparqlConnector {
 		'http://www.w3.org/2004/02/skos/core#inScheme',
 		'http://www.w3.org/2004/02/skos/core#topConceptOf'
 	];
+
+	/** show-links STORY-001: classifies a `fetchIdentityNeighborhood` node's own construct kind from
+	 *  its `rdf:type` IRI, reusing `classifyConstructKind`'s existing kind vocabulary over the
+	 *  single-element `typeIris` array it expects. */
+	private static neighborhoodNodeKind(typeIri: string): ConstructKind {
+		return classifyConstructKind({ typeIris: [typeIri] });
+	}
 
 	/**
 	 * Small, on-demand local neighborhood (STORY-117) — port of `semantic-crm`'s `fetchLinkedEntities`,
@@ -10202,12 +10221,16 @@ export class SparqlConnector {
 	 * `semantic-crm`'s own `handleNodeExpand`); `depth <= 0` short-circuits to an empty graph, matching
 	 * the ported original's own `depth === 0` guard.
 	 *
-	 * Individual-vs-schema-construct filtering (new, not in the ported original, research.md §8): both
-	 * the seed lookup and the edge lookup require each endpoint to carry an `rdf:type` that is itself a
-	 * declared `owl:Class` (the same cross-graph join `fetchAllIndividuals` uses), plus the same
-	 * `Note`/`Workspace` exclusion and `VOCAB_FILTER` — so a structural edge can never pull a
-	 * class/property/shape into the neighborhood as a node. `LIMIT 500` on the edge query mirrors the
-	 * ported original's own cap, so one highly-connected node can't return an unbounded neighborhood.
+	 * Individual-vs-schema-construct filtering (research.md §8): both the seed lookup and the edge
+	 * lookup require each endpoint to carry an `rdf:type` that is itself a declared `owl:Class` or one
+	 * of `SCHEMA_CONSTRUCT_META_TYPES` (the same cross-graph join `fetchAllIndividuals` uses, relaxed by
+	 * STORY-695/show-links STORY-001), plus the same `Note`/`Workspace` exclusion and `VOCAB_FILTER`.
+	 * show-links STORY-001 additionally tags every edge's `isStructural` and every node's `kind` rather
+	 * than dropping a structural edge or its non-individual endpoint — a caller that ignores both
+	 * fields sees exactly STORY-117's original individual-only shape by construction, since the
+	 * endpoint-type join already admits non-individual kinds the same way for every edge, structural or
+	 * not. `LIMIT 500` on the edge query mirrors the ported original's own cap, so one highly-connected
+	 * node can't return an unbounded neighborhood.
 	 */
 	async fetchIdentityNeighborhood(seedIris: string[], depth: number = 1): Promise<NeighborhoodGraph> {
 		if (depth <= 0 || seedIris.length === 0) {
@@ -10216,9 +10239,7 @@ export class SparqlConnector {
 		seedIris.forEach((iri) => this.assertSafeSparqlIri(iri, 'seed IRI'));
 
 		const valuesClause = seedIris.map((iri) => `<${iri}>`).join(' ');
-		const predicateExclusion = SparqlConnector.NEIGHBORHOOD_STRUCTURAL_PREDICATES.map(
-			(p) => `?predicate != <${p}>`
-		).join(' && ');
+		const structuralPredicates = new Set<string>(SparqlConnector.NEIGHBORHOOD_STRUCTURAL_PREDICATES);
 
 		const [seedResults, linkResults] = await Promise.all([
 			this.selectQuery(`
@@ -10247,7 +10268,6 @@ export class SparqlConnector {
 						GRAPH ?tg { ?source ?predicate ?target . }
 						FILTER(isIRI(?source))
 					}
-					FILTER(${predicateExclusion})
 					GRAPH ?sourceTypeGraph { ?source a ?sourceType }
 					FILTER(EXISTS { GRAPH ?sourceClassGraph { ?sourceType a owl:Class } } || ?sourceType IN (${SCHEMA_CONSTRUCT_META_TYPES}))
 					GRAPH ?targetTypeGraph { ?target a ?targetType }
@@ -10270,7 +10290,8 @@ export class SparqlConnector {
 				iri: b.i.value,
 				label: b.label?.value ?? extractLocalName(b.i.value),
 				classIri: b.type.value,
-				namespaceBaseIri: b.ig.value
+				namespaceBaseIri: b.ig.value,
+				kind: SparqlConnector.neighborhoodNodeKind(b.type.value)
 			});
 		}
 
@@ -10283,7 +10304,8 @@ export class SparqlConnector {
 					iri: sourceIri,
 					label: b.sourceLabel?.value ?? extractLocalName(sourceIri),
 					classIri: b.sourceType.value,
-					namespaceBaseIri: b.sourceTypeGraph.value
+					namespaceBaseIri: b.sourceTypeGraph.value,
+					kind: SparqlConnector.neighborhoodNodeKind(b.sourceType.value)
 				});
 			}
 			if (!nodeMap.has(targetIri)) {
@@ -10291,14 +10313,16 @@ export class SparqlConnector {
 					iri: targetIri,
 					label: b.targetLabel?.value ?? extractLocalName(targetIri),
 					classIri: b.targetType.value,
-					namespaceBaseIri: b.targetTypeGraph.value
+					namespaceBaseIri: b.targetTypeGraph.value,
+					kind: SparqlConnector.neighborhoodNodeKind(b.targetType.value)
 				});
 			}
 			links.push({
 				source: sourceIri,
 				target: targetIri,
 				predicateIri: b.predicate.value,
-				predicateLabel: b.predicateLabel?.value ?? extractLocalName(b.predicate.value)
+				predicateLabel: b.predicateLabel?.value ?? extractLocalName(b.predicate.value),
+				isStructural: structuralPredicates.has(b.predicate.value)
 			});
 		}
 

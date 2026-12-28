@@ -27,6 +27,7 @@
 		type ResourcePage
 	} from '#lib/services/sparql-connector.js';
 	import { mergeNeighborhood } from '#lib/utils/neighborhood-merge.js';
+	import { filterStructuralLinks } from '#lib/utils/neighborhood-filter.js';
 	import {
 		deriveResourceHeader,
 		displayLabel,
@@ -35,9 +36,12 @@
 		splitOutgoingTriples
 	} from '#lib/utils/resource-page-format.js';
 	import { namespaceStore } from '#lib/stores/namespace-store.svelte.js';
+	import { externalVocabStore } from '#lib/stores/external-vocab-store.svelte.js';
 	import { schemaStore } from '#lib/stores/schema-store.js';
 	import { buildClassHierarchyIndex, resolveNodeColor, type ClassHierarchyIndex } from '#lib/utils/namespace-color.js';
 	import { contrastTextColor } from '#lib/utils/contrast.js';
+	import { iriToPrefixedName } from '#lib/utils/iri.js';
+	import { buildDisplayPrefixes } from '#lib/services/turtle.js';
 
 	interface IdentityRef {
 		iri: string;
@@ -56,11 +60,21 @@
 	let isExpanding = $state(false);
 	let error = $state<string | null>(null);
 
+	// show-links STORY-002: client-side-only toggle over the already-fetched, always-complete graph
+	// (STORY-001) — no refetch, matching `TaxonomyGraph.svelte`'s own `related`/`mappings` toggles.
+	// Resets to `false` every time this component mounts (STORY-120's own "ephemeral" design).
+	let showStructuralLinks = $state(false);
+
 	// Namespace-default node coloring (STORY-120 follow-up): loaded once alongside the seed
 	// neighborhood, independent of `graph`'s own loading state — a class hierarchy fetch failure
 	// shouldn't block the graph itself, nodes just render with the static accent-color fallback.
 	let classHierarchyIndex = $state<ClassHierarchyIndex>({ classNamespaceByIri: new Map(), parentsByClassIri: new Map() });
 	let namespaceColorByBaseIri = $state<Map<string, string>>(new Map());
+
+	// show-links STORY-003: raw-predicate display prefix map, loaded once alongside the color index
+	// (same namespace fetch) — `{}` until it resolves, which is a safe `iriToPrefixedName` fallback
+	// (bare IRI, never throws/blank) rather than a loading gate on the side panel/canvas.
+	let mergedPrefixes = $state<Record<string, string>>({});
 
 	// The side panel opened by a single click (STORY-120 revision) — set to a node's ref immediately
 	// on click, which the effect below resolves into `panelPage` via `fetchResourcePage`.
@@ -92,6 +106,10 @@
 		/** Resolved namespace-default color (`resolveNodeColor`) — `undefined` falls back to the
 		 *  static theme accent, same as every other node kind in this app with no color of its own. */
 		color: string | undefined;
+		/** show-links STORY-002: `'individual'` for a real individual, any other `ConstructKind` for a
+		 *  class/property/shape/concept/scheme/collection only visible once `showStructuralLinks` is
+		 *  on — drawn with a dashed `node-rect` stroke to tell it apart from a real individual. */
+		kind: NeighborhoodNode['kind'];
 	}
 
 	interface LinkDatum extends d3.SimulationLinkDatum<NodeDatum> {
@@ -111,14 +129,17 @@
 	async function loadColorIndex() {
 		try {
 			await namespaceStore.ensureLoaded();
+			await externalVocabStore.ensureLoaded();
 			const schema = await schemaStore.ensureLoaded('schema');
 			classHierarchyIndex = buildClassHierarchyIndex(schema.classes, schema.subClassOf);
 			namespaceColorByBaseIri = new Map(
 				namespaceStore.namespaces.filter((ns) => ns.color).map((ns) => [ns.baseIri, ns.color as string])
 			);
+			mergedPrefixes = buildDisplayPrefixes(namespaceStore.namespaces, externalVocabStore.vocabularies);
 		} catch {
-			// Coloring is a purely cosmetic enhancement — leave every node on the static fallback
-			// color rather than surfacing this as a graph-loading error.
+			// Coloring and raw-predicate prefixing are purely cosmetic enhancements — leave every node
+			// on the static fallback color and every predicate on its bare-IRI fallback rather than
+			// surfacing this as a graph-loading error.
 		}
 	}
 
@@ -289,6 +310,7 @@
 			.join('line')
 			.attr('class', 'link')
 			.attr('marker-end', 'url(#neighborhood-arrowhead)');
+		linkLines.append('title').text((d) => `${d.predicateLabel}\n${d.predicateIri}`);
 
 		const linkLabels = linkGroup
 			.selectAll<SVGTextElement, LinkDatum>('.link-label')
@@ -296,6 +318,7 @@
 			.join('text')
 			.attr('class', 'link-label')
 			.text((d) => d.predicateLabel);
+		linkLabels.append('title').text((d) => `${d.predicateLabel}\n${d.predicateIri}`);
 
 		if (clickTimeoutId != null) {
 			clearTimeout(clickTimeoutId);
@@ -328,7 +351,8 @@
 			.attr('rx', 10)
 			.attr('ry', 10)
 			.style('cursor', 'pointer')
-			.style('fill', (d) => d.color ?? 'var(--color-accent)');
+			.style('fill', (d) => d.color ?? 'var(--color-accent)')
+			.style('stroke-dasharray', (d) => (d.kind !== 'individual' ? '4 3' : null));
 
 		nodeGroups
 			.append('text')
@@ -400,14 +424,16 @@
 	}
 
 	$effect(() => {
-		const nodeData: NodeDatum[] = graph.nodes.map((n: NeighborhoodNode) => ({
+		const filtered = filterStructuralLinks(graph, showStructuralLinks);
+		const nodeData: NodeDatum[] = filtered.nodes.map((n: NeighborhoodNode) => ({
 			iri: n.iri,
 			label: n.label,
 			width: nodeWidth(n.label),
 			height: NODE_HEIGHT,
-			color: resolveNodeColor(n, classHierarchyIndex, namespaceColorByBaseIri)
+			color: resolveNodeColor(n, classHierarchyIndex, namespaceColorByBaseIri),
+			kind: n.kind
 		}));
-		const linkData: LinkDatum[] = graph.links.map((l: NeighborhoodLink) => ({
+		const linkData: LinkDatum[] = filtered.links.map((l: NeighborhoodLink) => ({
 			source: l.source,
 			target: l.target,
 			predicateIri: l.predicateIri,
@@ -418,17 +444,22 @@
 </script>
 
 <div class="identity-neighborhood-graph">
-	{#if isLoading}
-		<div class="status-overlay"><p>Loading neighborhood…</p></div>
-	{:else if error}
-		<div class="status-overlay"><p class="error">{error}</p></div>
-	{:else if graph.nodes.length === 0}
-		<div class="status-overlay"><p>This identity has no connections to explore.</p></div>
-	{/if}
-	{#if isExpanding}
-		<div class="expanding-indicator">Expanding…</div>
-	{/if}
-	<div class="canvas-container" bind:this={canvasContainer}></div>
+	<div class="toolbar">
+		<label><input type="checkbox" bind:checked={showStructuralLinks} /> Show ontology/taxonomy links</label>
+	</div>
+	<div class="canvas-wrapper">
+		{#if isLoading}
+			<div class="status-overlay"><p>Loading neighborhood…</p></div>
+		{:else if error}
+			<div class="status-overlay"><p class="error">{error}</p></div>
+		{:else if graph.nodes.length === 0}
+			<div class="status-overlay"><p>This identity has no connections to explore.</p></div>
+		{/if}
+		{#if isExpanding}
+			<div class="expanding-indicator">Expanding…</div>
+		{/if}
+		<div class="canvas-container" bind:this={canvasContainer}></div>
+	</div>
 
 	{#if panelNode}
 		<aside class="side-panel" aria-label="Node properties">
@@ -458,8 +489,11 @@
 					{:else}
 						<dl class="triple-list">
 							{#each panelSplit.literalTriples as t (t.predicateIri + t.object)}
-								<dt>{displayLabel(t.predicateLabel)}</dt>
-								<dd>{formatLiteralValue(t.object, t.objectDatatype)}</dd>
+								<div class="triple-row">
+									<dt>{displayLabel(t.predicateLabel)}</dt>
+									<dd class="predicate-iri">{iriToPrefixedName(t.predicateIri, mergedPrefixes)}</dd>
+									<dd class="value">{formatLiteralValue(t.object, t.objectDatatype)}</dd>
+								</div>
 							{/each}
 						</dl>
 					{/if}
@@ -470,8 +504,11 @@
 					{:else}
 						<dl class="triple-list">
 							{#each panelSplit.uriTriples as t (t.predicateIri + t.object)}
-								<dt>{displayLabel(t.predicateLabel)}</dt>
-								<dd>{labelOrPrettify(t.objectLabel, t.object)}</dd>
+								<div class="triple-row">
+									<dt>{displayLabel(t.predicateLabel)}</dt>
+									<dd class="predicate-iri">{iriToPrefixedName(t.predicateIri, mergedPrefixes)}</dd>
+									<dd class="value">{labelOrPrettify(t.objectLabel, t.object)}</dd>
+								</div>
 							{/each}
 						</dl>
 					{/if}
@@ -482,8 +519,11 @@
 					{:else if panelPage}
 						<dl class="triple-list">
 							{#each panelPage.incoming as t (t.subjectIri + t.predicateIri)}
-								<dt>{displayLabel(t.predicateLabel)}</dt>
-								<dd>{displayLabel(t.subjectLabel)}</dd>
+								<div class="triple-row">
+									<dt>{displayLabel(t.predicateLabel)}</dt>
+									<dd class="predicate-iri">{iriToPrefixedName(t.predicateIri, mergedPrefixes)}</dd>
+									<dd class="value">{displayLabel(t.subjectLabel)}</dd>
+								</div>
 							{/each}
 						</dl>
 					{/if}
@@ -501,8 +541,27 @@
 <style>
 	.identity-neighborhood-graph {
 		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
 		width: 100%;
 		height: 100%;
+	}
+
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem;
+		align-items: center;
+		font-size: 0.85rem;
+		color: var(--color-text);
+		flex-shrink: 0;
+	}
+
+	.canvas-wrapper {
+		position: relative;
+		flex: 1;
+		min-height: 0;
 	}
 
 	.canvas-container {
@@ -675,20 +734,41 @@
 	}
 
 	.triple-list {
-		display: grid;
-		grid-template-columns: auto 1fr;
-		gap: 0.25rem 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
 		margin: 0;
 		font-size: 0.82rem;
 	}
 
-	.triple-list dt {
+	/* show-links STORY-003: each entry is its own 2-column/2-row grid — label above the raw predicate
+	   IRI in column 1, value spanning both rows in column 2 — so the new predicate-iri row sits
+	   between the existing label and value rows without disturbing either. */
+	.triple-row {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		grid-template-areas: 'label value' 'iri value';
+		column-gap: 0.75rem;
+		row-gap: 0.1rem;
+	}
+
+	.triple-row dt {
+		grid-area: label;
 		margin: 0;
 		color: var(--color-text-muted);
 		font-weight: 500;
 	}
 
-	.triple-list dd {
+	.triple-row dd.predicate-iri {
+		grid-area: iri;
+		margin: 0;
+		color: var(--color-text-muted);
+		font-size: 0.72rem;
+	}
+
+	.triple-row dd.value {
+		grid-area: value;
+		align-self: center;
 		margin: 0;
 		color: var(--color-text);
 		text-align: right;

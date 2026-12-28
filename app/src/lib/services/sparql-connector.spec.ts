@@ -10308,11 +10308,13 @@ describe('SparqlConnector — fetchIdentityNeighborhood (STORY-117)', () => {
 		const connector = new SparqlConnector('/api/sparql');
 		const graph = await connector.fetchIdentityNeighborhood([alice], 1);
 
-		expect(graph.links).toEqual([{ source: alice, target: bob, predicateIri: knows, predicateLabel: 'knows' }]);
+		expect(graph.links).toEqual([
+			{ source: alice, target: bob, predicateIri: knows, predicateLabel: 'knows', isStructural: false }
+		]);
 		expect(graph.nodes).toEqual(
 			expect.arrayContaining([
-				{ iri: alice, label: 'Alice', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances },
-				{ iri: bob, label: 'Bob', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances }
+				{ iri: alice, label: 'Alice', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances, kind: 'individual' },
+				{ iri: bob, label: 'Bob', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances, kind: 'individual' }
 			])
 		);
 		expect(queries.some((q) => q.includes(`VALUES ?source { <${alice}> }`))).toBe(true);
@@ -10346,11 +10348,11 @@ describe('SparqlConnector — fetchIdentityNeighborhood (STORY-117)', () => {
 		const graph = await connector.fetchIdentityNeighborhood([alice], 1);
 
 		expect(graph.links).toEqual([
-			{ source: carol, target: alice, predicateIri: knows, predicateLabel: 'knows' }
+			{ source: carol, target: alice, predicateIri: knows, predicateLabel: 'knows', isStructural: false }
 		]);
 		expect(graph.nodes).toEqual(
 			expect.arrayContaining([
-				{ iri: carol, label: 'Carol', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances }
+				{ iri: carol, label: 'Carol', classIri: personClass, namespaceBaseIri: DEFAULT_GRAPHS.instances, kind: 'individual' }
 			])
 		);
 	});
@@ -10410,19 +10412,55 @@ describe('SparqlConnector — fetchIdentityNeighborhood (STORY-117)', () => {
 		expect(linkQuery).toContain('FILTER(isBlank(?target)');
 	});
 
-	it('excludes structural/ontology predicates (rdf:type, rdfs:subClassOf, skos:broader/inScheme/topConceptOf) from edges', async () => {
-		const { fn, queries } = mockNeighborhoodFetch();
+	/** show-links STORY-001: the query no longer excludes structural/ontology predicates (`rdf:type`,
+	 *  `rdfs:subClassOf`, `skos:broader`/`inScheme`/`topConceptOf`) from the edge result set — it tags
+	 *  them via `isStructural` instead (replaces the old STORY-117 "excludes" test, since the exclusion
+	 *  itself is the behavior this story removes). */
+	it('no longer filters structural/ontology predicates out of the edge query, and tags them isStructural instead', async () => {
+		const { fn, queries } = mockNeighborhoodFetch({
+			seeds: [
+				{
+					i: { type: 'uri', value: alice },
+					type: { type: 'uri', value: personClass },
+					ig: { type: 'uri', value: DEFAULT_GRAPHS.instances }
+				}
+			],
+			links: [
+				{
+					source: { type: 'uri', value: alice },
+					predicate: { type: 'uri', value: RDF.type },
+					target: { type: 'uri', value: personClass },
+					targetType: { type: 'uri', value: OWL.Class },
+					targetTypeGraph: { type: 'uri', value: SCHEMA_GRAPH }
+				},
+				{
+					source: { type: 'uri', value: alice },
+					predicate: { type: 'uri', value: knows },
+					target: { type: 'uri', value: bob },
+					targetType: { type: 'uri', value: personClass },
+					targetTypeGraph: { type: 'uri', value: DEFAULT_GRAPHS.instances }
+				}
+			]
+		});
 		vi.stubGlobal('fetch', fn);
 
 		const connector = new SparqlConnector('/api/sparql');
-		await connector.fetchIdentityNeighborhood([alice], 1);
+		const graph = await connector.fetchIdentityNeighborhood([alice], 1);
 
 		const linkQuery = queries.find((q) => q.includes('UNION'))!;
-		expect(linkQuery).toContain(`?predicate != <${RDF.type}>`);
-		expect(linkQuery).toContain(`?predicate != <${RDFS.subClassOf}>`);
-		expect(linkQuery).toContain('?predicate != <http://www.w3.org/2004/02/skos/core#broader>');
-		expect(linkQuery).toContain('?predicate != <http://www.w3.org/2004/02/skos/core#inScheme>');
-		expect(linkQuery).toContain('?predicate != <http://www.w3.org/2004/02/skos/core#topConceptOf>');
+		expect(linkQuery).not.toContain(`?predicate != <${RDF.type}>`);
+		expect(linkQuery).not.toContain(`?predicate != <${RDFS.subClassOf}>`);
+		expect(linkQuery).not.toContain('?predicate != <http://www.w3.org/2004/02/skos/core#broader>');
+
+		expect(graph.links).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ predicateIri: RDF.type, isStructural: true }),
+				expect.objectContaining({ predicateIri: knows, isStructural: false })
+			])
+		);
+		expect(graph.nodes).toEqual(
+			expect.arrayContaining([expect.objectContaining({ iri: personClass, kind: 'class' })])
+		);
 	});
 
 	it('caps the edge query with an explicit LIMIT so one highly-connected node cannot return an unbounded neighborhood', async () => {
@@ -10526,8 +10564,88 @@ describe('SparqlConnector — fetchIdentityNeighborhood (STORY-117)', () => {
 		const graph = await connector.fetchIdentityNeighborhood([conceptIri], 1);
 
 		expect(graph.nodes).toEqual([
-			{ iri: conceptIri, label: 'Bank (finance)', classIri: SKOS.Concept, namespaceBaseIri: 'https://example.org/vocab-ns/vocab' }
+			{
+				iri: conceptIri,
+				label: 'Bank (finance)',
+				classIri: SKOS.Concept,
+				namespaceBaseIri: 'https://example.org/vocab-ns/vocab',
+				kind: 'concept'
+			}
 		]);
+	});
+
+	/** show-links STORY-001: every `NEIGHBORHOOD_STRUCTURAL_PREDICATES` entry is tagged
+	 *  `isStructural: true` (not only `rdf:type`, already covered above), and the endpoint it reaches
+	 *  is classified by its own `kind` — property/shape/conceptScheme/collection, not only class/concept. */
+	it.each([
+		[RDFS.subClassOf, OWL.Class, 'class'],
+		['http://www.w3.org/2004/02/skos/core#broader', SKOS.Concept, 'concept'],
+		['http://www.w3.org/2004/02/skos/core#inScheme', SKOS.ConceptScheme, 'conceptScheme'],
+		['http://www.w3.org/2004/02/skos/core#topConceptOf', SKOS.Collection, 'collection']
+	])('tags a %s edge isStructural: true and classifies its target kind as %s', async (predicate, targetType, kind) => {
+		const { fn } = mockNeighborhoodFetch({
+			seeds: [
+				{
+					i: { type: 'uri', value: alice },
+					type: { type: 'uri', value: personClass },
+					ig: { type: 'uri', value: DEFAULT_GRAPHS.instances }
+				}
+			],
+			links: [
+				{
+					source: { type: 'uri', value: alice },
+					predicate: { type: 'uri', value: predicate },
+					target: { type: 'uri', value: 'urn:target' },
+					targetType: { type: 'uri', value: targetType },
+					targetTypeGraph: { type: 'uri', value: SCHEMA_GRAPH }
+				}
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const graph = await connector.fetchIdentityNeighborhood([alice], 1);
+
+		expect(graph.links).toEqual([expect.objectContaining({ predicateIri: predicate, isStructural: true })]);
+		expect(graph.nodes).toEqual(
+			expect.arrayContaining([expect.objectContaining({ iri: 'urn:target', kind })])
+		);
+	});
+
+	/** A non-structural edge reaching a property/shape endpoint (e.g. `rdfs:domain` reaching the
+	 *  property itself) still comes back `isStructural: false`, with the right non-individual `kind` —
+	 *  kind classification is independent of whether the edge that reached it is structural. */
+	it.each([
+		[OWL.ObjectProperty, 'property'],
+		[SH.NodeShape, 'shape']
+	])('a non-structural edge to a %s-typed endpoint is isStructural: false with kind %s', async (targetType, kind) => {
+		const { fn } = mockNeighborhoodFetch({
+			seeds: [
+				{
+					i: { type: 'uri', value: alice },
+					type: { type: 'uri', value: personClass },
+					ig: { type: 'uri', value: DEFAULT_GRAPHS.instances }
+				}
+			],
+			links: [
+				{
+					source: { type: 'uri', value: alice },
+					predicate: { type: 'uri', value: knows },
+					target: { type: 'uri', value: 'urn:target' },
+					targetType: { type: 'uri', value: targetType },
+					targetTypeGraph: { type: 'uri', value: SCHEMA_GRAPH }
+				}
+			]
+		});
+		vi.stubGlobal('fetch', fn);
+
+		const connector = new SparqlConnector('/api/sparql');
+		const graph = await connector.fetchIdentityNeighborhood([alice], 1);
+
+		expect(graph.links).toEqual([expect.objectContaining({ predicateIri: knows, isStructural: false })]);
+		expect(graph.nodes).toEqual(
+			expect.arrayContaining([expect.objectContaining({ iri: 'urn:target', kind })])
+		);
 	});
 });
 
